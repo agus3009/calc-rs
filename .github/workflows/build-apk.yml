@@ -1,4 +1,4 @@
-name: Build Android APK (arm64-v8a)
+name: Build Android APK
 
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, armv7-linux-androideabi
 
       - name: Setup Android SDK and NDK
         uses: android-actions/setup-android@v3
@@ -28,7 +28,8 @@ jobs:
           NDK_ROOT="$ANDROID_HOME/ndk/25.2.9519653"
           NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           LLVM_AR="$NDK_BIN/llvm-ar"
-          LLVM_CC="$NDK_BIN/aarch64-linux-android29-clang"
+          LLVM_CC_ARM64="$NDK_BIN/aarch64-linux-android29-clang"
+          LLVM_CC_ARMV7="$NDK_BIN/armv7a-linux-androideabi29-clang"
 
           {
             echo "ANDROID_HOME=$ANDROID_HOME"
@@ -43,7 +44,8 @@ jobs:
             echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_AR=$LLVM_AR"
             echo "CARGO_TARGET_I686_LINUX_ANDROID_AR=$LLVM_AR"
             echo "CARGO_TARGET_X86_64_LINUX_ANDROID_AR=$LLVM_AR"
-            echo "CC_aarch64_linux_android=$LLVM_CC"
+            echo "CC_aarch64_linux_android=$LLVM_CC_ARM64"
+            echo "CC_armv7_linux_androideabi=$LLVM_CC_ARMV7"
           } >> "$GITHUB_ENV"
 
       - name: Fix NDK ar symlinks
@@ -59,7 +61,7 @@ jobs:
             ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/${prefix}-ar"
           done
           echo "$NDK_BIN" >> "$GITHUB_PATH"
-          ls -la "$NDK_BIN/aarch64-linux-android-ar" "$NDK_BIN/i686-linux-android-ar"
+          ls -la "$NDK_BIN/aarch64-linux-android-ar" "$NDK_BIN/armv7-linux-androideabi-ar" "$NDK_BIN/i686-linux-android-ar"
 
       - name: Install system deps for OpenSSL
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev perl
@@ -72,11 +74,13 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-cli-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-cli-v3-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            cargo-cli-v2-${{ runner.os }}-
+            cargo-cli-v3-${{ runner.os }}-
 
       - name: Install cargo-quad-apk
+        env:
+          CARGO_BUILD_TARGET: ""
         run: |
           if ! command -v cargo-quad-apk >/dev/null 2>&1; then
             cargo install cargo-quad-apk --locked
@@ -86,13 +90,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target
-          key: target-arm64-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: target-android-v3-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            target-arm64-v2-${{ runner.os }}-
+            target-android-v3-${{ runner.os }}-
 
       - name: Build release APK
-        env:
-          CARGO_BUILD_TARGET: aarch64-linux-android
         run: cargo quad-apk build --release
 
       - name: Collect APKs
@@ -104,6 +106,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: calc-expressive-apk-arm64
+          name: calc-expressive-apk
           path: dist-apk/*.apk
           if-no-files-found: error
