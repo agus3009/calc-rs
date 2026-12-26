@@ -35,8 +35,6 @@ jobs:
             echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
             echo "ANDROID_NDK_HOME=$NDK_ROOT"
             echo "NDK_HOME=$NDK_ROOT"
-            echo "CARGO_BUILD_TARGET=aarch64-linux-android"
-            echo "AR=$LLVM_AR"
             echo "AR_aarch64_linux_android=$LLVM_AR"
             echo "AR_armv7_linux_androideabi=$LLVM_AR"
             echo "AR_i686_linux_android=$LLVM_AR"
@@ -63,7 +61,10 @@ jobs:
           echo "$NDK_BIN" >> "$GITHUB_PATH"
           ls -la "$NDK_BIN/aarch64-linux-android-ar" "$NDK_BIN/i686-linux-android-ar"
 
-      - name: Cache Cargo registry, git, and target
+      - name: Install system deps for OpenSSL
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev perl
+
+      - name: Cache Cargo registry and CLI binary
         uses: actions/cache@v4
         with:
           path: |
@@ -71,10 +72,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: cargo-arm64-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-cli-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            cargo-arm64-${{ runner.os }}-
+            cargo-cli-v2-${{ runner.os }}-
 
       - name: Install cargo-quad-apk
         run: |
@@ -82,7 +82,17 @@ jobs:
             cargo install cargo-quad-apk --locked
           fi
 
+      - name: Cache Android target build
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: target-arm64-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            target-arm64-v2-${{ runner.os }}-
+
       - name: Build release APK
+        env:
+          CARGO_BUILD_TARGET: aarch64-linux-android
         run: cargo quad-apk build --release
 
       - name: Collect APKs
