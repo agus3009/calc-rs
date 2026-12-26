@@ -34,15 +34,15 @@ jobs:
           echo "AR_armv7_linux_androideabi=$ANDROID_HOME/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> $GITHUB_ENV
           echo "AR_x86_64_linux_android=$ANDROID_HOME/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> $GITHUB_ENV
 
-  - name: Fix NDK ar symlinks
-    run: |
-      NDK_BIN="/usr/local/lib/android/sdk/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/bin"
-      ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/arm-linux-androideabi-ar"
-      ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/armv7a-linux-androideabi-ar"
-      ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/aarch64-linux-android-ar"
-      ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/x86_64-linux-android-ar"
-      echo "$NDK_BIN" >> "$GITHUB_PATH"
-      ls -la "$NDK_BIN/arm-linux-androideabi-ar"
+      - name: Fix NDK ar symlinks
+        run: |
+          NDK_BIN="/usr/local/lib/android/sdk/ndk/25.2.9519653/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/arm-linux-androideabi-ar"
+          ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/armv7a-linux-androideabi-ar"
+          ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/aarch64-linux-android-ar"
+          ln -sf "$NDK_BIN/llvm-ar" "$NDK_BIN/x86_64-linux-android-ar"
+          echo "$NDK_BIN" >> "$GITHUB_PATH"
+          ls -la "$NDK_BIN/arm-linux-androideabi-ar"
 
       - name: Install cargo-quad-apk
         run: cargo install cargo-quad-apk --locked
