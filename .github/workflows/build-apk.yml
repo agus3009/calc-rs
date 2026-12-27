@@ -12,10 +12,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build APK with cargo-quad-apk
-        uses: not-fl3/cargo-quad-apk-action@v1
-        with:
-          command: build --release
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust
+        run: |
+          rustup target add armv7-linux-androideabi aarch64-linux-android i686-linux-android
+          cargo install --locked cargo-quad-apk
+
+      - name: Build APK
+        run: cargo quad-apk build --release
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
