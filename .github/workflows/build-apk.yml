@@ -40,6 +40,7 @@ jobs:
           NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           for target in arm-linux-androideabi aarch64-linux-android i686-linux-android; do
             ln -sf llvm-ar "$NDK_BIN/$target-ar"
+            ln -sf ld "$NDK_BIN/$target-ld"
           done
           echo "NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
 
