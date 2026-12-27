@@ -426,8 +426,8 @@ async fn main() {
 
         // 1. Recuadro superior con switch Bs / $ centrado y equivalentes a los lados
         let top_safe = (h * 0.04).max(16.0);
-        let bar_h = (h * 0.075).clamp(48.0, 72.0);
-        let bar_r = (bar_h * 0.42).min(28.0);
+        let bar_h = (h * 0.145).clamp(96.0, 180.0);
+        let bar_r = (bar_h * 0.30).clamp(24.0, 36.0);
 
         draw_rounded_rect(pad, top_safe, content_w, bar_h, bar_r, Color::new(1.0, 1.0, 1.0, 0.06));
         draw_rounded_rect(
@@ -439,8 +439,8 @@ async fn main() {
             display_container,
         );
 
-        let sw_w = (content_w * 0.30).clamp(92.0, 136.0);
-        let sw_h = (bar_h * 0.62).clamp(32.0, 44.0);
+        let sw_w = (content_w * 0.32).clamp(108.0, 160.0);
+        let sw_h = (bar_h * 0.42).clamp(44.0, 62.0);
         let sw_x = pad + (content_w - sw_w) * 0.5;
         let sw_y = top_safe + (bar_h - sw_h) * 0.5;
         let sw_pad = 3.0;
@@ -473,7 +473,7 @@ async fn main() {
         draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
 
         // Etiquetas "Bs" y "$"
-        let sw_font = (sw_h * 0.52).clamp(16.0, 24.0);
+        let sw_font = (sw_h * 0.50).clamp(18.0, 28.0);
         let bs_lbl_dim = measure_text("Bs", None, sw_font as u16, 1.0);
         let usd_lbl_dim = measure_text("$", None, sw_font as u16, 1.0);
 
@@ -499,7 +499,7 @@ async fn main() {
         let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
         let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
 
-        let base_side_font = (bar_h * 0.38).clamp(16.0, 26.0);
+        let base_side_font = (bar_h * 0.24).clamp(18.0, 30.0);
         let bs_base_dim = measure_text(&bs_txt, None, base_side_font as u16, 1.0);
         let usd_base_dim = measure_text(&usd_txt, None, base_side_font as u16, 1.0);
         let widest = bs_base_dim.width.max(usd_base_dim.width);
@@ -529,7 +529,7 @@ async fn main() {
 
         // 2. Panel de resultados (pantalla principal)
         let display_y = top_safe + bar_h + gap * 1.1;
-        let display_h = (h * 0.22).max(120.0);
+        let display_h = (h * 0.15).max(124.0);
         draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
 
         // Expresión previa (hint)
