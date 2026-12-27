@@ -36,6 +36,8 @@ struct CalcState {
     exchange_rate: f64,
     rate_date: String,
     switch_anim: f32,
+    copied_msg: Option<&'static str>,
+    copied_timer: f32,
 }
 
 impl CalcState {
@@ -52,6 +54,8 @@ impl CalcState {
             exchange_rate: 0.0, // Sin conexión / sin caché -> ambos lados muestran 0.00
             rate_date: String::new(),
             switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
+            copied_msg: None,
+            copied_timer: 0.0,
         }
     }
 
@@ -69,6 +73,12 @@ impl CalcState {
         } else {
             (val, val / self.exchange_rate)
         }
+    }
+
+    fn copy_result(&mut self, text: &str, msg: &'static str) {
+        macroquad::miniquad::window::clipboard_set(text);
+        self.copied_msg = Some(msg);
+        self.copied_timer = 1.2;
     }
 
     fn format_num(v: f64) -> String {
@@ -439,7 +449,15 @@ async fn main() {
             }
         }
 
-        // Entrada táctil o ratón (capturada una sola vez para barra y teclado)
+        // Temporizador del aviso de copiado
+        if state.copied_timer > 0.0 {
+            state.copied_timer = (state.copied_timer - dt).max(0.0);
+            if state.copied_timer <= 0.0 {
+                state.copied_msg = None;
+            }
+        }
+
+        // Entrada táctil o ratón (capturada una sola vez para barra, pantalla y teclado)
         let mut click_pos: Option<Vec2> = None;
         if is_mouse_button_pressed(MouseButton::Left) {
             click_pos = Some(vec2(mouse_position().0, mouse_position().1));
@@ -471,6 +489,24 @@ async fn main() {
         let sw_y = top_safe + (bar_h - sw_h) * 0.5;
         let sw_pad = 3.0;
 
+        // Montos equivalentes calculados antes para poder copiarlos al tocar
+        let (bs_val, usd_val) = state.currency_pair();
+        let bs_txt = format!("{:.2}", bs_val);
+        let usd_txt = format!("{:.2}", usd_val);
+
+        // Interacción en el recuadro superior: switch, lado Bs o lado $
+        if let Some(p) = click_pos {
+            if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
+                state.is_usd = !state.is_usd;
+            } else if p.y >= top_safe && p.y <= top_safe + bar_h {
+                if p.x >= pad && p.x < sw_x {
+                    state.copy_result(&bs_txt, "Bs copiado");
+                } else if p.x > sw_x + sw_w && p.x <= pad + content_w {
+                    state.copy_result(&usd_txt, "$ copiado");
+                }
+            }
+        }
+
         // Fecha de la tasa centrada arriba del switch
         if !state.rate_date.is_empty() {
             let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
@@ -482,12 +518,6 @@ async fn main() {
                 date_font,
                 text_muted,
             );
-        }
-
-        if let Some(p) = click_pos {
-            if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
-                state.is_usd = !state.is_usd;
-            }
         }
 
         // Animación deslizante suave del switch
@@ -532,9 +562,6 @@ async fn main() {
         );
 
         // Montos equivalentes a los lados
-        let (bs_val, usd_val) = state.currency_pair();
-        let bs_txt = format!("{:.2}", bs_val);
-        let usd_txt = format!("{:.2}", usd_val);
         let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
         let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
 
@@ -570,6 +597,22 @@ async fn main() {
         let display_y = top_safe + bar_h + gap * 1.1;
         let display_h = (h * 0.15).max(124.0);
         draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
+
+        // Toque en el panel principal para copiar el resultado
+        if let Some(p) = click_pos {
+            if p.x >= pad && p.x <= pad + content_w && p.y >= display_y && p.y <= display_y + display_h {
+                let to_copy = state.display.clone();
+                state.copy_result(&to_copy, "Copiado");
+            }
+        }
+
+        // Aviso temporal "Copiado" arriba a la izquierda del panel
+        if let Some(msg) = state.copied_msg {
+            let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
+            let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
+            let toast_size = (w * 0.048).clamp(16.0, 24.0);
+            draw_text(msg, pad + 24.0, display_y + display_h * 0.36, toast_size, toast_color);
+        }
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
