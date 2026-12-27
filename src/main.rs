@@ -331,13 +331,37 @@ fn draw_styled_text(text: &str, x: f32, y: f32, size: f32, color: Color, font: O
 }
 
 fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    draw_rectangle(x + r, y, w - 2.0 * r, h, color);
-    draw_rectangle(x, y + r, w, h - 2.0 * r, color);
-    draw_circle(x + r, y + r, r, color);
-    draw_circle(x + w - r, y + r, r, color);
-    draw_circle(x + r, y + h - r, r, color);
-    draw_circle(x + w - r, y + h - r, r, color);
+    if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    let r = r.max(0.0).min(w * 0.5).min(h * 0.5);
+    if r <= 0.5 {
+        draw_rectangle(x, y, w, h, color);
+        return;
+    }
+
+    const SEGMENTS: usize = 10;
+    let corners = [
+        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0),                 // superior derecha
+        (x + w - r, y + h - r, 0.0, std::f32::consts::FRAC_PI_2),              // inferior derecha
+        (x + r, y + h - r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI), // inferior izquierda
+        (x + r, y + r, std::f32::consts::PI, std::f32::consts::PI * 1.5),      // superior izquierda
+    ];
+
+    let mut pts = Vec::with_capacity(4 * (SEGMENTS + 1));
+    for (cx, cy, start, end) in corners {
+        for s in 0..=SEGMENTS {
+            let t = s as f32 / SEGMENTS as f32;
+            let angle = start + (end - start) * t;
+            pts.push(vec2(cx + angle.cos() * r, cy + angle.sin() * r));
+        }
+    }
+
+    let center = vec2(x + w * 0.5, y + h * 0.5);
+    let n = pts.len();
+    for i in 0..n {
+        draw_triangle(center, pts[i], pts[(i + 1) % n], color);
+    }
 }
 
 fn draw_capsule_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
@@ -750,7 +774,7 @@ async fn main() {
             font,
         );
 
-        // 3. Cuadrícula de botones con estilo tactile mejorado
+        // 3. Cuadrícula de botones con estilo tactile limpio
         let grid_top = display_y + display_h + gap * 1.4;
         let grid_h = h - grid_top - pad * 1.2;
         let rows = 5.0;
