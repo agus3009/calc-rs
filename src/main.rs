@@ -86,7 +86,7 @@ impl CalcState {
     fn op_symbol(op: Op) -> &'static str {
         match op {
             Op::Add => "+",
-            Op::Sub => "−",
+            Op::Sub => "-",
             Op::Mul => "×",
             Op::Div => "÷",
         }
@@ -135,10 +135,10 @@ impl CalcState {
                     self.display.push('.');
                 }
             }
-            "+" | "−" | "×" | "÷" => {
+            "+" | "-" | "×" | "÷" => {
                 let new_op = match label {
                     "+" => Op::Add,
-                    "−" => Op::Sub,
+                    "-" => Op::Sub,
                     "×" => Op::Mul,
                     _ => Op::Div,
                 };
@@ -224,7 +224,7 @@ async fn main() {
         ButtonDef { label: "4", kind: BtnKind::Digit, col: 0, row: 2, col_span: 1 },
         ButtonDef { label: "5", kind: BtnKind::Digit, col: 1, row: 2, col_span: 1 },
         ButtonDef { label: "6", kind: BtnKind::Digit, col: 2, row: 2, col_span: 1 },
-        ButtonDef { label: "−", kind: BtnKind::Operator, col: 3, row: 2, col_span: 1 },
+        ButtonDef { label: "-", kind: BtnKind::Operator, col: 3, row: 2, col_span: 1 },
 
         ButtonDef { label: "1", kind: BtnKind::Digit, col: 0, row: 3, col_span: 1 },
         ButtonDef { label: "2", kind: BtnKind::Digit, col: 1, row: 3, col_span: 1 },
