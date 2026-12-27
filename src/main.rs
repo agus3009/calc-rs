@@ -34,6 +34,7 @@ struct CalcState {
     press_anim: Vec<f32>,
     is_usd: bool,
     exchange_rate: f64,
+    rate_date: String,
     switch_anim: f32,
 }
 
@@ -49,6 +50,7 @@ impl CalcState {
             press_anim: vec![0.0; btn_count],
             is_usd: true,       // true = "$", false = "Bs"
             exchange_rate: 0.0, // Sin conexión / sin caché -> ambos lados muestran 0.00
+            rate_date: String::new(),
             switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
         }
     }
@@ -216,22 +218,39 @@ fn rate_cache_path() -> std::path::PathBuf {
     }
 }
 
-fn load_saved_rate() -> f64 {
-    std::fs::read_to_string(rate_cache_path())
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|&r| r > 0.0)
-        .unwrap_or(0.0)
+fn format_iso_date(iso: &str) -> String {
+    let date_part = iso.split('T').next().unwrap_or(iso);
+    let mut parts = date_part.split('-');
+    if let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) {
+        if y.len() == 4 && m.len() == 2 && d.len() == 2 {
+            return format!("{}/{}/{}", d, m, y);
+        }
+    }
+    String::new()
 }
 
-fn save_rate(rate: f64) {
+fn load_saved_rate() -> (f64, String) {
+    let Ok(content) = std::fs::read_to_string(rate_cache_path()) else {
+        return (0.0, String::new());
+    };
+    let mut lines = content.lines();
+    let rate = lines
+        .next()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|&r| r > 0.0)
+        .unwrap_or(0.0);
+    let date = lines.next().unwrap_or("").trim().to_string();
+    (rate, date)
+}
+
+fn save_rate(rate: f64, date: &str) {
     let path = rate_cache_path();
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    let _ = std::fs::write(path, rate.to_string());
+    let _ = std::fs::write(path, format!("{}\n{}", rate, date));
 }
 
 fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
@@ -381,15 +400,21 @@ async fn main() {
     ];
 
     let mut state = CalcState::new(buttons.len());
-    state.exchange_rate = load_saved_rate();
+    let (saved_rate, saved_date) = load_saved_rate();
+    state.exchange_rate = saved_rate;
+    state.rate_date = saved_date;
 
     // Consulta en segundo plano sin bloquear el render loop
-    let (tx, rx) = std::sync::mpsc::channel::<f64>();
+    let (tx, rx) = std::sync::mpsc::channel::<(f64, String)>();
     std::thread::spawn(move || {
         if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
             if let Ok(json) = resp.into_json::<ureq::serde_json::Value>() {
                 if let Some(rate) = json["promedio"].as_f64() {
-                    let _ = tx.send(rate);
+                    let date = json["fechaActualizacion"]
+                        .as_str()
+                        .map(format_iso_date)
+                        .unwrap_or_default();
+                    let _ = tx.send((rate, date));
                 }
             }
         }
@@ -405,11 +430,12 @@ async fn main() {
         let content_w = w - pad * 2.0;
         let dt = get_frame_time();
 
-        // Actualizar y guardar la tasa cuando llegue del hilo de red
-        if let Ok(rate) = rx.try_recv() {
+        // Actualizar y guardar la tasa y fecha cuando lleguen del hilo de red
+        if let Ok((rate, date)) = rx.try_recv() {
             if rate > 0.0 {
                 state.exchange_rate = rate;
-                save_rate(rate);
+                state.rate_date = date;
+                save_rate(state.exchange_rate, &state.rate_date);
             }
         }
 
@@ -444,6 +470,19 @@ async fn main() {
         let sw_x = pad + (content_w - sw_w) * 0.5;
         let sw_y = top_safe + (bar_h - sw_h) * 0.5;
         let sw_pad = 3.0;
+
+        // Fecha de la tasa centrada arriba del switch
+        if !state.rate_date.is_empty() {
+            let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
+            let date_dim = measure_text(&state.rate_date, None, date_font as u16, 1.0);
+            draw_text(
+                &state.rate_date,
+                sw_x + (sw_w - date_dim.width) * 0.5,
+                sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
+                date_font,
+                text_muted,
+            );
+        }
 
         if let Some(p) = click_pos {
             if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
