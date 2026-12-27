@@ -353,4 +353,312 @@ async fn main() {
     let text_muted = Color::from_rgba(176, 168, 200, 255);
     let text_on_primary = Color::from_rgba(33, 21, 61, 255);
 
-    let buttons = vec
+    let buttons = vec![
+        ButtonDef { label: "AC", kind: BtnKind::Action, col: 0, row: 0, col_span: 1 },
+        ButtonDef { label: "±", kind: BtnKind::Action, col: 1, row: 0, col_span: 1 },
+        ButtonDef { label: "%", kind: BtnKind::Action, col: 2, row: 0, col_span: 1 },
+        ButtonDef { label: "÷", kind: BtnKind::Operator, col: 3, row: 0, col_span: 1 },
+
+        ButtonDef { label: "7", kind: BtnKind::Digit, col: 0, row: 1, col_span: 1 },
+        ButtonDef { label: "8", kind: BtnKind::Digit, col: 1, row: 1, col_span: 1 },
+        ButtonDef { label: "9", kind: BtnKind::Digit, col: 2, row: 1, col_span: 1 },
+        ButtonDef { label: "×", kind: BtnKind::Operator, col: 3, row: 1, col_span: 1 },
+
+        ButtonDef { label: "4", kind: BtnKind::Digit, col: 0, row: 2, col_span: 1 },
+        ButtonDef { label: "5", kind: BtnKind::Digit, col: 1, row: 2, col_span: 1 },
+        ButtonDef { label: "6", kind: BtnKind::Digit, col: 2, row: 2, col_span: 1 },
+        ButtonDef { label: "-", kind: BtnKind::Operator, col: 3, row: 2, col_span: 1 },
+
+        ButtonDef { label: "1", kind: BtnKind::Digit, col: 0, row: 3, col_span: 1 },
+        ButtonDef { label: "2", kind: BtnKind::Digit, col: 1, row: 3, col_span: 1 },
+        ButtonDef { label: "3", kind: BtnKind::Digit, col: 2, row: 3, col_span: 1 },
+        ButtonDef { label: "+", kind: BtnKind::Operator, col: 3, row: 3, col_span: 1 },
+
+        ButtonDef { label: "0", kind: BtnKind::Digit, col: 0, row: 4, col_span: 1 },
+        ButtonDef { label: ".", kind: BtnKind::Digit, col: 1, row: 4, col_span: 1 },
+        ButtonDef { label: "⌫", kind: BtnKind::Action, col: 2, row: 4, col_span: 1 },
+        ButtonDef { label: "=", kind: BtnKind::Equals, col: 3, row: 4, col_span: 1 },
+    ];
+
+    let mut state = CalcState::new(buttons.len());
+    state.exchange_rate = load_saved_rate();
+
+    // Consulta en segundo plano sin bloquear el render loop
+    let (tx, rx) = std::sync::mpsc::channel::<f64>();
+    std::thread::spawn(move || {
+        if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
+            if let Ok(json) = resp.into_json::<ureq::serde_json::Value>() {
+                if let Some(rate) = json["promedio"].as_f64() {
+                    let _ = tx.send(rate);
+                }
+            }
+        }
+    });
+
+    loop {
+        clear_background(bg_surface);
+
+        let w = screen_width();
+        let h = screen_height();
+        let pad = (w * 0.045).clamp(12.0, 28.0);
+        let gap = (w * 0.03).clamp(8.0, 18.0);
+        let content_w = w - pad * 2.0;
+        let dt = get_frame_time();
+
+        // Actualizar y guardar la tasa cuando llegue del hilo de red
+        if let Ok(rate) = rx.try_recv() {
+            if rate > 0.0 {
+                state.exchange_rate = rate;
+                save_rate(rate);
+            }
+        }
+
+        // Entrada táctil o ratón (capturada una sola vez para barra y teclado)
+        let mut click_pos: Option<Vec2> = None;
+        if is_mouse_button_pressed(MouseButton::Left) {
+            click_pos = Some(vec2(mouse_position().0, mouse_position().1));
+        }
+        for touch in touches() {
+            if touch.phase == TouchPhase::Started {
+                click_pos = Some(touch.position);
+            }
+        }
+
+        // 1. Recuadro superior con switch Bs / $ centrado y equivalentes a los lados
+        let top_safe = (h * 0.04).max(16.0);
+        let bar_h = (h * 0.075).clamp(48.0, 72.0);
+        let bar_r = (bar_h * 0.42).min(28.0);
+
+        draw_rounded_rect(pad, top_safe, content_w, bar_h, bar_r, Color::new(1.0, 1.0, 1.0, 0.06));
+        draw_rounded_rect(
+            pad + 1.0,
+            top_safe + 1.0,
+            content_w - 2.0,
+            bar_h - 2.0,
+            (bar_r - 1.0).max(2.0),
+            display_container,
+        );
+
+        let sw_w = (content_w * 0.30).clamp(92.0, 136.0);
+        let sw_h = (bar_h * 0.62).clamp(32.0, 44.0);
+        let sw_x = pad + (content_w - sw_w) * 0.5;
+        let sw_y = top_safe + (bar_h - sw_h) * 0.5;
+        let sw_pad = 3.0;
+
+        if let Some(p) = click_pos {
+            if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
+                state.is_usd = !state.is_usd;
+            }
+        }
+
+        // Animación deslizante suave del switch
+        let target_anim = if state.is_usd { 1.0 } else { 0.0 };
+        state.switch_anim += (target_anim - state.switch_anim) * (dt * 14.0).min(1.0);
+
+        // Borde y fondo del track del switch
+        draw_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, Color::new(1.0, 1.0, 1.0, 0.14));
+        draw_rounded_rect(
+            sw_x + 1.0,
+            sw_y + 1.0,
+            sw_w - 2.0,
+            sw_h - 2.0,
+            (sw_h * 0.5 - 1.0).max(2.0),
+            digit_bg,
+        );
+
+        // Píldora activa deslizante
+        let pill_w = sw_w * 0.5 - sw_pad;
+        let pill_h = sw_h - sw_pad * 2.0;
+        let pill_x = sw_x + sw_pad + state.switch_anim * (sw_w * 0.5 - sw_pad);
+        draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
+
+        // Etiquetas "Bs" y "$"
+        let sw_font = (sw_h * 0.52).clamp(16.0, 24.0);
+        let bs_lbl_dim = measure_text("Bs", None, sw_font as u16, 1.0);
+        let usd_lbl_dim = measure_text("$", None, sw_font as u16, 1.0);
+
+        draw_text(
+            "Bs",
+            sw_x + sw_w * 0.25 - bs_lbl_dim.width * 0.5,
+            sw_y + (sw_h + bs_lbl_dim.height) * 0.5 - 1.5,
+            sw_font,
+            if state.is_usd { text_muted } else { text_on_primary },
+        );
+        draw_text(
+            "$",
+            sw_x + sw_w * 0.75 - usd_lbl_dim.width * 0.5,
+            sw_y + (sw_h + usd_lbl_dim.height) * 0.5 - 1.5,
+            sw_font,
+            if state.is_usd { text_on_primary } else { text_muted },
+        );
+
+        // Montos equivalentes a los lados
+        let (bs_val, usd_val) = state.currency_pair();
+        let bs_txt = format!("{:.2}", bs_val);
+        let usd_txt = format!("{:.2}", usd_val);
+        let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
+        let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
+
+        let base_side_font = (bar_h * 0.38).clamp(16.0, 26.0);
+        let bs_base_dim = measure_text(&bs_txt, None, base_side_font as u16, 1.0);
+        let usd_base_dim = measure_text(&usd_txt, None, base_side_font as u16, 1.0);
+        let widest = bs_base_dim.width.max(usd_base_dim.width);
+        let side_scale = if widest > max_side_w {
+            (max_side_w / widest).clamp(0.55, 1.0)
+        } else {
+            1.0
+        };
+        let side_font = base_side_font * side_scale;
+        let bs_num_dim = measure_text(&bs_txt, None, side_font as u16, 1.0);
+        let usd_num_dim = measure_text(&usd_txt, None, side_font as u16, 1.0);
+
+        draw_text(
+            &bs_txt,
+            pad + side_pad,
+            top_safe + (bar_h + bs_num_dim.height) * 0.5 - 1.5,
+            side_font,
+            if state.is_usd { text_muted } else { text_on_dark },
+        );
+        draw_text(
+            &usd_txt,
+            pad + content_w - side_pad - usd_num_dim.width,
+            top_safe + (bar_h + usd_num_dim.height) * 0.5 - 1.5,
+            side_font,
+            if state.is_usd { text_on_dark } else { text_muted },
+        );
+
+        // 2. Panel de resultados (pantalla principal)
+        let display_y = top_safe + bar_h + gap * 1.1;
+        let display_h = (h * 0.22).max(120.0);
+        draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
+
+        // Expresión previa (hint)
+        if !state.expression_hint.is_empty() {
+            let hint_size = (w * 0.065).clamp(20.0, 36.0);
+            let m = measure_text(&state.expression_hint, None, hint_size as u16, 1.0);
+            draw_text(
+                &state.expression_hint,
+                pad + content_w - m.width - 24.0,
+                display_y + display_h * 0.36,
+                hint_size,
+                text_muted,
+            );
+        }
+
+        // Número principal
+        let base_font = (w * 0.16).clamp(42.0, 92.0);
+        let scale = if state.display.len() > 8 {
+            (8.0 / state.display.len() as f32).clamp(0.55, 1.0)
+        } else {
+            1.0
+        };
+        let num_size = base_font * scale;
+        let m_num = measure_text(&state.display, None, num_size as u16, 1.0);
+        draw_text(
+            &state.display,
+            pad + content_w - m_num.width - 24.0,
+            display_y + display_h * 0.78,
+            num_size,
+            text_on_dark,
+        );
+
+        // 3. Cuadrícula de botones
+        let grid_top = display_y + display_h + gap * 1.4;
+        let grid_h = h - grid_top - pad * 1.2;
+        let rows = 5.0;
+        let cols = 4.0;
+        let cell_w = (content_w - gap * (cols - 1.0)) / cols;
+        let cell_h = (grid_h - gap * (rows - 1.0)) / rows;
+
+        for (i, b) in buttons.iter().enumerate() {
+            let bx = pad + b.col as f32 * (cell_w + gap);
+            let by = grid_top + b.row as f32 * (cell_h + gap);
+            let bw = cell_w * b.col_span as f32 + gap * (b.col_span as f32 - 1.0);
+            let bh = cell_h;
+
+            if let Some(p) = click_pos {
+                if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
+                    state.on_button(b.label);
+                    state.press_anim[i] = 1.0;
+                }
+            }
+
+            // Animación elástica simple al tocar
+            state.press_anim[i] = (state.press_anim[i] - dt * 5.5).max(0.0);
+            let anim = state.press_anim[i];
+            let inset = anim * 5.0;
+
+            let (mut color, text_color) = match b.kind {
+                BtnKind::Digit => (digit_bg, text_on_dark),
+                BtnKind::Action => (action_bg, text_on_dark),
+                BtnKind::Operator => (operator_bg, text_on_dark),
+                BtnKind::Equals => (equals_bg, text_on_primary),
+            };
+
+            if anim > 0.02 {
+                color = Color::new(
+                    (color.r + 0.10 * anim).min(1.0),
+                    (color.g + 0.10 * anim).min(1.0),
+                    (color.b + 0.10 * anim).min(1.0),
+                    1.0,
+                );
+            }
+
+            let rx = bx + inset;
+            let ry = by + inset;
+            let rw = bw - inset * 2.0;
+            let rh = bh - inset * 2.0;
+
+            // Esquinas muy redondeadas tipo Material 3 Expressive (píldora al presionar)
+            let radius = (bw.min(bh) * 0.36) + anim * (bw.min(bh) * 0.14);
+
+            // Sombra sutil de elevación (se aplana al presionar)
+            let shadow_off = (1.0 - anim) * 3.5;
+            if shadow_off > 0.2 {
+                draw_rounded_rect(
+                    rx,
+                    ry + shadow_off,
+                    rw,
+                    rh,
+                    radius,
+                    Color::new(0.0, 0.0, 0.0, 0.28),
+                );
+            }
+
+            // Borde luminoso sutil + cuerpo del botón
+            let border_color = match b.kind {
+                BtnKind::Equals => Color::new(1.0, 1.0, 1.0, 0.35),
+                _ => Color::new(1.0, 1.0, 1.0, 0.08 + anim * 0.08),
+            };
+            draw_rounded_rect(rx, ry, rw, rh, radius, border_color);
+            draw_rounded_rect(
+                rx + 1.2,
+                ry + 1.2,
+                rw - 2.4,
+                rh - 2.4,
+                (radius - 1.2).max(2.0),
+                color,
+            );
+
+            // Icono vectorial o texto centrado con leve escala al presionar
+            let press_scale = 1.0 - anim * 0.08;
+            let cx = bx + bw * 0.5;
+            let cy = by + bh * 0.5;
+            let icon_size = (bw.min(bh) * 0.42).clamp(24.0, 48.0) * press_scale;
+
+            if !draw_button_icon(b.label, cx, cy, icon_size, text_color, color) {
+                let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0) * press_scale;
+                let tm = measure_text(b.label, None, label_size as u16, 1.0);
+                draw_text(
+                    b.label,
+                    cx - tm.width * 0.5,
+                    cy + tm.height * 0.33,
+                    label_size,
+                    text_color,
+                );
+            }
+        }
+
+        next_frame().await;
+    }
+}
