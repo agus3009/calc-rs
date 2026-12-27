@@ -13,5 +13,5 @@ label = "Calc M3"
 version_code = 1
 version_name = "0.1.0"
 
-[[package.metadata.android.uses_permission]]
+[[package.metadata.android.permission]]
 name = "android.permission.INTERNET"
