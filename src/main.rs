@@ -16,6 +16,31 @@ enum BtnKind {
     Equals,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Theme {
+    Lavanda,
+    Oceano,
+    Esmeralda,
+}
+
+impl Theme {
+    fn next(self) -> Self {
+        match self {
+            Theme::Lavanda => Theme::Oceano,
+            Theme::Oceano => Theme::Esmeralda,
+            Theme::Esmeralda => Theme::Lavanda,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Theme::Lavanda => "Tema: Lavanda",
+            Theme::Oceano => "Tema: Océano",
+            Theme::Esmeralda => "Tema: Esmeralda",
+        }
+    }
+}
+
 struct ButtonDef {
     label: &'static str,
     kind: BtnKind,
@@ -38,6 +63,10 @@ struct CalcState {
     switch_anim: f32,
     copied_msg: Option<&'static str>,
     copied_timer: f32,
+    menu_open: bool,
+    history_open: bool,
+    history: Vec<(String, String)>,
+    theme: Theme,
 }
 
 impl CalcState {
@@ -56,6 +85,10 @@ impl CalcState {
             switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
             copied_msg: None,
             copied_timer: 0.0,
+            menu_open: false,
+            history_open: false,
+            history: Vec::new(),
+            theme: Theme::Lavanda,
         }
     }
 
@@ -199,7 +232,13 @@ impl CalcState {
                         Self::op_symbol(op),
                         Self::format_num(b)
                     );
-                    self.display = Self::format_num(res);
+                    let res_str = Self::format_num(res);
+                    self.history
+                        .insert(0, (self.expression_hint.clone(), res_str.clone()));
+                    if self.history.len() > 20 {
+                        self.history.pop();
+                    }
+                    self.display = res_str;
                     self.accumulator = None;
                     self.pending_op = None;
                     self.reset_on_next_digit = true;
@@ -263,26 +302,20 @@ fn save_rate(rate: f64, date: &str) {
     let _ = std::fs::write(path, format!("{}\n{}", rate, date));
 }
 
-fn measure_ui_text(text: &str, size: f32, font: &Font) -> TextDimensions {
-    measure_text(text, Some(font), size.round().max(1.0) as u16, 1.0)
-}
-
-fn draw_ui_text(text: &str, x: f32, y: f32, size: f32, color: Color, font: &Font) {
-    draw_text_ex(
-        text,
-        x,
-        y,
-        TextParams {
-            font: Some(font),
-            font_size: size.round().max(1.0) as u16,
-            color,
-            ..Default::default()
-        },
-    );
-}
-
-fn baseline_for_center(cy: f32, dim: &TextDimensions) -> f32 {
-    cy + dim.offset_y - dim.height * 0.5
+fn fetch_rate_async(tx: std::sync::mpsc::Sender<(f64, String)>) {
+    std::thread::spawn(move || {
+        if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
+            if let Ok(json) = resp.into_json::<ureq::serde_json::Value>() {
+                if let Some(rate) = json["promedio"].as_f64() {
+                    let date = json["fechaActualizacion"]
+                        .as_str()
+                        .map(format_iso_date)
+                        .unwrap_or_default();
+                    let _ = tx.send((rate, date));
+                }
+            }
+        }
+    });
 }
 
 fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
@@ -391,23 +424,10 @@ fn draw_button_icon(label: &str, cx: f32, cy: f32, size: f32, color: Color, bg_c
     }
 }
 
-#[macroquad::main("CalcExpressive")]
+#[macroquad::main("Calc$")]
 async fn main() {
-    // Fuente redondeada embebida (coloca Nunito-Bold.ttf, Fredoka-SemiBold.ttf o Rubik-SemiBold.ttf en assets/font.ttf)
-    let mut font = load_ttf_font_from_bytes(include_bytes!("../assets/font.ttf"))
-        .expect("No se pudo cargar assets/font.ttf");
-    font.set_filter(FilterMode::Linear);
-
-    // Paleta Material 3 Expressive (Dark Tonal)
-    let bg_surface = Color::from_rgba(18, 17, 24, 255);
-    let display_container = Color::from_rgba(29, 27, 38, 255);
-    let digit_bg = Color::from_rgba(39, 36, 52, 255);
-    let action_bg = Color::from_rgba(74, 62, 108, 255); // Tertiary/Secondary container
-    let operator_bg = Color::from_rgba(116, 86, 178, 255); // Primary tonal vibrante
-    let equals_bg = Color::from_rgba(208, 188, 255, 255); // Primary Expressive pastel
     let text_on_dark = Color::from_rgba(238, 234, 250, 255);
     let text_muted = Color::from_rgba(176, 168, 200, 255);
-    let text_on_primary = Color::from_rgba(33, 21, 61, 255);
 
     let buttons = vec![
         ButtonDef { label: "AC", kind: BtnKind::Action, col: 0, row: 0, col_span: 1 },
@@ -443,21 +463,40 @@ async fn main() {
 
     // Consulta en segundo plano sin bloquear el render loop
     let (tx, rx) = std::sync::mpsc::channel::<(f64, String)>();
-    std::thread::spawn(move || {
-        if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
-            if let Ok(json) = resp.into_json::<ureq::serde_json::Value>() {
-                if let Some(rate) = json["promedio"].as_f64() {
-                    let date = json["fechaActualizacion"]
-                        .as_str()
-                        .map(format_iso_date)
-                        .unwrap_or_default();
-                    let _ = tx.send((rate, date));
-                }
-            }
-        }
-    });
+    fetch_rate_async(tx.clone());
 
     loop {
+        let (bg_surface, display_container, digit_bg, action_bg, operator_bg, equals_bg, text_on_primary) =
+            match state.theme {
+                Theme::Lavanda => (
+                    Color::from_rgba(18, 17, 24, 255),
+                    Color::from_rgba(29, 27, 38, 255),
+                    Color::from_rgba(39, 36, 52, 255),
+                    Color::from_rgba(74, 62, 108, 255),
+                    Color::from_rgba(116, 86, 178, 255),
+                    Color::from_rgba(208, 188, 255, 255),
+                    Color::from_rgba(33, 21, 61, 255),
+                ),
+                Theme::Oceano => (
+                    Color::from_rgba(12, 18, 26, 255),
+                    Color::from_rgba(20, 30, 42, 255),
+                    Color::from_rgba(28, 41, 56, 255),
+                    Color::from_rgba(40, 68, 96, 255),
+                    Color::from_rgba(32, 118, 188, 255),
+                    Color::from_rgba(130, 212, 255, 255),
+                    Color::from_rgba(10, 32, 48, 255),
+                ),
+                Theme::Esmeralda => (
+                    Color::from_rgba(14, 22, 19, 255),
+                    Color::from_rgba(22, 34, 29, 255),
+                    Color::from_rgba(31, 46, 40, 255),
+                    Color::from_rgba(46, 78, 64, 255),
+                    Color::from_rgba(52, 140, 102, 255),
+                    Color::from_rgba(166, 240, 200, 255),
+                    Color::from_rgba(12, 42, 28, 255),
+                ),
+            };
+
         clear_background(bg_surface);
 
         let w = screen_width();
@@ -473,10 +512,12 @@ async fn main() {
                 state.exchange_rate = rate;
                 state.rate_date = date;
                 save_rate(state.exchange_rate, &state.rate_date);
+                state.copied_msg = Some("Tasa actualizada");
+                state.copied_timer = 1.4;
             }
         }
 
-        // Temporizador del aviso de copiado
+        // Temporizador del aviso temporal
         if state.copied_timer > 0.0 {
             state.copied_timer = (state.copied_timer - dt).max(0.0);
             if state.copied_timer <= 0.0 {
@@ -484,7 +525,7 @@ async fn main() {
             }
         }
 
-        // Entrada táctil o ratón (capturada una sola vez para barra, pantalla y teclado)
+        // Entrada táctil o ratón
         let mut click_pos: Option<Vec2> = None;
         if is_mouse_button_pressed(MouseButton::Left) {
             click_pos = Some(vec2(mouse_position().0, mouse_position().1));
@@ -516,43 +557,39 @@ async fn main() {
         let sw_y = top_safe + (bar_h - sw_h) * 0.5;
         let sw_pad = 3.0;
 
-        // Montos equivalentes calculados antes para poder copiarlos al tocar
         let (bs_val, usd_val) = state.currency_pair();
         let bs_txt = format!("{:.2}", bs_val);
         let usd_txt = format!("{:.2}", usd_val);
 
-        // Interacción en el recuadro superior: switch, lado Bs o lado $
-        if let Some(p) = click_pos {
-            if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
-                state.is_usd = !state.is_usd;
-            } else if p.y >= top_safe && p.y <= top_safe + bar_h {
-                if p.x >= pad && p.x < sw_x {
-                    state.copy_result(&bs_txt, "Bs copiado");
-                } else if p.x > sw_x + sw_w && p.x <= pad + content_w {
-                    state.copy_result(&usd_txt, "$ copiado");
+        if !state.menu_open && !state.history_open {
+            if let Some(p) = click_pos {
+                if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
+                    state.is_usd = !state.is_usd;
+                } else if p.y >= top_safe && p.y <= top_safe + bar_h {
+                    if p.x >= pad && p.x < sw_x {
+                        state.copy_result(&bs_txt, "Bs copiado");
+                    } else if p.x > sw_x + sw_w && p.x <= pad + content_w {
+                        state.copy_result(&usd_txt, "$ copiado");
+                    }
                 }
             }
         }
 
-        // Fecha de la tasa centrada arriba del switch
         if !state.rate_date.is_empty() {
             let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
-            let date_dim = measure_ui_text(&state.rate_date, date_font, &font);
-            draw_ui_text(
+            let date_dim = measure_text(&state.rate_date, None, date_font as u16, 1.0);
+            draw_text(
                 &state.rate_date,
                 sw_x + (sw_w - date_dim.width) * 0.5,
                 sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
                 date_font,
                 text_muted,
-                &font,
             );
         }
 
-        // Animación deslizante suave del switch
         let target_anim = if state.is_usd { 1.0 } else { 0.0 };
         state.switch_anim += (target_anim - state.switch_anim) * (dt * 14.0).min(1.0);
 
-        // Borde y fondo del track del switch
         draw_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, Color::new(1.0, 1.0, 1.0, 0.14));
         draw_rounded_rect(
             sw_x + 1.0,
@@ -563,42 +600,36 @@ async fn main() {
             digit_bg,
         );
 
-        // Píldora activa deslizante
         let pill_w = sw_w * 0.5 - sw_pad;
         let pill_h = sw_h - sw_pad * 2.0;
         let pill_x = sw_x + sw_pad + state.switch_anim * (sw_w * 0.5 - sw_pad);
         draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
 
-        // Etiquetas "Bs" y "$" centradas con métricas reales TTF
-        let sw_font = (sw_h * 0.52).clamp(18.0, 28.0);
-        let sw_cy = sw_y + sw_h * 0.5;
-        let bs_lbl_dim = measure_ui_text("Bs", sw_font, &font);
-        let usd_lbl_dim = measure_ui_text("$", sw_font, &font);
+        let sw_font = (sw_h * 0.50).clamp(18.0, 28.0);
+        let bs_lbl_dim = measure_text("Bs", None, sw_font as u16, 1.0);
+        let usd_lbl_dim = measure_text("$", None, sw_font as u16, 1.0);
 
-        draw_ui_text(
+        draw_text(
             "Bs",
             sw_x + sw_w * 0.25 - bs_lbl_dim.width * 0.5,
-            baseline_for_center(sw_cy, &bs_lbl_dim),
+            sw_y + (sw_h + bs_lbl_dim.height) * 0.5 - 1.5,
             sw_font,
             if state.is_usd { text_muted } else { text_on_primary },
-            &font,
         );
-        draw_ui_text(
+        draw_text(
             "$",
             sw_x + sw_w * 0.75 - usd_lbl_dim.width * 0.5,
-            baseline_for_center(sw_cy, &usd_lbl_dim),
+            sw_y + (sw_h + usd_lbl_dim.height) * 0.5 - 1.5,
             sw_font,
             if state.is_usd { text_on_primary } else { text_muted },
-            &font,
         );
 
-        // Montos equivalentes a los lados
         let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
         let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
 
-        let base_side_font = (bar_h * 0.25).clamp(18.0, 32.0);
-        let bs_base_dim = measure_ui_text(&bs_txt, base_side_font, &font);
-        let usd_base_dim = measure_ui_text(&usd_txt, base_side_font, &font);
+        let base_side_font = (bar_h * 0.24).clamp(18.0, 30.0);
+        let bs_base_dim = measure_text(&bs_txt, None, base_side_font as u16, 1.0);
+        let usd_base_dim = measure_text(&usd_txt, None, base_side_font as u16, 1.0);
         let widest = bs_base_dim.width.max(usd_base_dim.width);
         let side_scale = if widest > max_side_w {
             (max_side_w / widest).clamp(0.55, 1.0)
@@ -606,25 +637,22 @@ async fn main() {
             1.0
         };
         let side_font = base_side_font * side_scale;
-        let bs_num_dim = measure_ui_text(&bs_txt, side_font, &font);
-        let usd_num_dim = measure_ui_text(&usd_txt, side_font, &font);
-        let bar_cy = top_safe + bar_h * 0.5;
+        let bs_num_dim = measure_text(&bs_txt, None, side_font as u16, 1.0);
+        let usd_num_dim = measure_text(&usd_txt, None, side_font as u16, 1.0);
 
-        draw_ui_text(
+        draw_text(
             &bs_txt,
             pad + side_pad,
-            baseline_for_center(bar_cy, &bs_num_dim),
+            top_safe + (bar_h + bs_num_dim.height) * 0.5 - 1.5,
             side_font,
             if state.is_usd { text_muted } else { text_on_dark },
-            &font,
         );
-        draw_ui_text(
+        draw_text(
             &usd_txt,
             pad + content_w - side_pad - usd_num_dim.width,
-            baseline_for_center(bar_cy, &usd_num_dim),
+            top_safe + (bar_h + usd_num_dim.height) * 0.5 - 1.5,
             side_font,
             if state.is_usd { text_on_dark } else { text_muted },
-            &font,
         );
 
         // 2. Panel de resultados (pantalla principal)
@@ -632,52 +660,72 @@ async fn main() {
         let display_h = (h * 0.15).max(124.0);
         draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
 
-        // Toque en el panel principal para copiar el resultado
+        // Botón de 3 puntos (⋮) en la esquina superior izquierda
+        let menu_r = 18.0;
+        let menu_cx = pad + 30.0;
+        let menu_cy = display_y + 30.0;
+        draw_circle(menu_cx, menu_cy, menu_r, Color::new(1.0, 1.0, 1.0, 0.08));
+        for dy in [-6.0_f32, 0.0, 6.0] {
+            draw_circle(menu_cx, menu_cy + dy, 2.3, text_muted);
+        }
+
+        let mut menu_toggled = false;
         if let Some(p) = click_pos {
-            if p.x >= pad && p.x <= pad + content_w && p.y >= display_y && p.y <= display_y + display_h {
-                let to_copy = state.display.clone();
-                state.copy_result(&to_copy, "Copiado");
+            let dx = p.x - menu_cx;
+            let dy = p.y - menu_cy;
+            if dx * dx + dy * dy <= (menu_r + 8.0).powi(2) {
+                state.menu_open = !state.menu_open;
+                state.history_open = false;
+                menu_toggled = true;
             }
         }
 
-        // Aviso temporal "Copiado" arriba a la izquierda del panel
+        // Toque en el panel principal para copiar el resultado
+        if !menu_toggled && !state.menu_open && !state.history_open {
+            if let Some(p) = click_pos {
+                if p.x >= pad && p.x <= pad + content_w && p.y >= display_y && p.y <= display_y + display_h {
+                    let to_copy = state.display.clone();
+                    state.copy_result(&to_copy, "Copiado");
+                }
+            }
+        }
+
+        // Aviso temporal "Copiado" / "Actualizando..." junto al botón de menú
         if let Some(msg) = state.copied_msg {
             let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
             let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
-            let toast_size = (w * 0.048).clamp(16.0, 24.0);
-            draw_ui_text(msg, pad + 24.0, display_y + display_h * 0.36, toast_size, toast_color, &font);
+            let toast_size = (w * 0.045).clamp(15.0, 22.0);
+            draw_text(msg, menu_cx + menu_r + 14.0, display_y + 36.0, toast_size, toast_color);
         }
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
             let hint_size = (w * 0.065).clamp(20.0, 36.0);
-            let m = measure_ui_text(&state.expression_hint, hint_size, &font);
-            draw_ui_text(
+            let m = measure_text(&state.expression_hint, None, hint_size as u16, 1.0);
+            draw_text(
                 &state.expression_hint,
                 pad + content_w - m.width - 24.0,
                 display_y + display_h * 0.36,
                 hint_size,
                 text_muted,
-                &font,
             );
         }
 
         // Número principal
-        let base_font = (w * 0.165).clamp(44.0, 96.0);
+        let base_font = (w * 0.16).clamp(42.0, 92.0);
         let scale = if state.display.len() > 8 {
             (8.0 / state.display.len() as f32).clamp(0.55, 1.0)
         } else {
             1.0
         };
         let num_size = base_font * scale;
-        let m_num = measure_ui_text(&state.display, num_size, &font);
-        draw_ui_text(
+        let m_num = measure_text(&state.display, None, num_size as u16, 1.0);
+        draw_text(
             &state.display,
             pad + content_w - m_num.width - 24.0,
             display_y + display_h * 0.78,
             num_size,
             text_on_dark,
-            &font,
         );
 
         // 3. Cuadrícula de botones
@@ -694,14 +742,15 @@ async fn main() {
             let bw = cell_w * b.col_span as f32 + gap * (b.col_span as f32 - 1.0);
             let bh = cell_h;
 
-            if let Some(p) = click_pos {
-                if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
-                    state.on_button(b.label);
-                    state.press_anim[i] = 1.0;
+            if !menu_toggled && !state.menu_open && !state.history_open {
+                if let Some(p) = click_pos {
+                    if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
+                        state.on_button(b.label);
+                        state.press_anim[i] = 1.0;
+                    }
                 }
             }
 
-            // Animación elástica simple al tocar
             state.press_anim[i] = (state.press_anim[i] - dt * 5.5).max(0.0);
             let anim = state.press_anim[i];
             let inset = anim * 5.0;
@@ -726,11 +775,8 @@ async fn main() {
             let ry = by + inset;
             let rw = bw - inset * 2.0;
             let rh = bh - inset * 2.0;
-
-            // Esquinas muy redondeadas tipo Material 3 Expressive (píldora al presionar)
             let radius = (bw.min(bh) * 0.36) + anim * (bw.min(bh) * 0.14);
 
-            // Sombra sutil de elevación (se aplana al presionar)
             let shadow_off = (1.0 - anim) * 3.5;
             if shadow_off > 0.2 {
                 draw_rounded_rect(
@@ -743,7 +789,6 @@ async fn main() {
                 );
             }
 
-            // Borde luminoso sutil + cuerpo del botón
             let border_color = match b.kind {
                 BtnKind::Equals => Color::new(1.0, 1.0, 1.0, 0.35),
                 _ => Color::new(1.0, 1.0, 1.0, 0.08 + anim * 0.08),
@@ -758,24 +803,111 @@ async fn main() {
                 color,
             );
 
-            // Icono vectorial o texto centrado con métricas reales TTF
             let press_scale = 1.0 - anim * 0.08;
             let cx = bx + bw * 0.5;
             let cy = by + bh * 0.5;
             let icon_size = (bw.min(bh) * 0.42).clamp(24.0, 48.0) * press_scale;
 
             if !draw_button_icon(b.label, cx, cy, icon_size, text_color, color) {
-                let ratio = if b.label == "AC" { 0.33 } else { 0.40 };
-                let label_size = (bw.min(bh) * ratio).clamp(22.0, 48.0) * press_scale;
-                let tm = measure_ui_text(b.label, label_size, &font);
-                draw_ui_text(
+                let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0) * press_scale;
+                let tm = measure_text(b.label, None, label_size as u16, 1.0);
+                draw_text(
                     b.label,
                     cx - tm.width * 0.5,
-                    baseline_for_center(cy, &tm),
+                    cy + tm.height * 0.33,
                     label_size,
                     text_color,
-                    &font,
                 );
+            }
+        }
+
+        // 4. Menú desplegable flotante
+        if state.menu_open {
+            let menu_x = pad + 12.0;
+            let menu_y = menu_cy + menu_r + 10.0;
+            let menu_w = (content_w * 0.62).clamp(200.0, 260.0);
+            let item_h = 50.0;
+            let items = ["Actualizar tasa", "Historial", state.theme.name()];
+            let menu_h = item_h * items.len() as f32 + 12.0;
+
+            draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 20.0, Color::new(1.0, 1.0, 1.0, 0.14));
+            draw_rounded_rect(
+                menu_x + 1.0,
+                menu_y + 1.0,
+                menu_w - 2.0,
+                menu_h - 2.0,
+                19.0,
+                display_container,
+            );
+
+            for (idx, label) in items.iter().enumerate() {
+                let iy = menu_y + 6.0 + idx as f32 * item_h;
+                draw_text(label, menu_x + 20.0, iy + item_h * 0.62, 20.0, text_on_dark);
+
+                if let Some(p) = click_pos {
+                    if !menu_toggled
+                        && p.x >= menu_x && p.x <= menu_x + menu_w
+                        && p.y >= iy && p.y <= iy + item_h
+                    {
+                        state.menu_open = false;
+                        match idx {
+                            0 => {
+                                state.copied_msg = Some("Actualizando...");
+                                state.copied_timer = 1.5;
+                                fetch_rate_async(tx.clone());
+                            }
+                            1 => state.history_open = true,
+                            2 => state.theme = state.theme.next(),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            if let Some(p) = click_pos {
+                if !menu_toggled
+                    && (p.x < menu_x || p.x > menu_x + menu_w || p.y < menu_y || p.y > menu_y + menu_h)
+                {
+                    state.menu_open = false;
+                }
+            }
+        }
+
+        // 5. Panel de Historial
+        if state.history_open {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
+            let hw = content_w * 0.92;
+            let hh = (h * 0.55).clamp(280.0, 500.0);
+            let hx = (w - hw) * 0.5;
+            let hy = (h - hh) * 0.5;
+
+            draw_rounded_rect(hx, hy, hw, hh, 28.0, display_container);
+            draw_text("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark);
+            draw_text("Cerrar", hx + hw - 88.0, hy + 40.0, 18.0, equals_bg);
+
+            if state.history.is_empty() {
+                draw_text("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted);
+            } else {
+                for (i, (expr, res)) in state.history.iter().take(7).enumerate() {
+                    let iy = hy + 68.0 + i as f32 * 52.0;
+                    draw_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted);
+                    draw_text(res, hx + 24.0, iy + 40.0, 22.0, text_on_dark);
+
+                    if let Some(p) = click_pos {
+                        if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
+                            state.display = res.clone();
+                            state.history_open = false;
+                        }
+                    }
+                }
+            }
+
+            if let Some(p) = click_pos {
+                let on_close = p.x >= hx + hw - 100.0 && p.x <= hx + hw && p.y >= hy && p.y <= hy + 60.0;
+                let outside = p.x < hx || p.x > hx + hw || p.y < hy || p.y > hy + hh;
+                if on_close || outside {
+                    state.history_open = false;
+                }
             }
         }
 
