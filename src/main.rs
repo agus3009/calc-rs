@@ -55,7 +55,6 @@ struct CalcState {
     pending_op: Option<Op>,
     reset_on_next_digit: bool,
     expression_hint: String,
-    pressed_idx: Option<usize>,
     press_anim: Vec<f32>,
     is_usd: bool,
     exchange_rate: f64,
@@ -77,7 +76,6 @@ impl CalcState {
             pending_op: None,
             reset_on_next_digit: false,
             expression_hint: String::new(),
-            pressed_idx: None,
             press_anim: vec![0.0; btn_count],
             is_usd: true,       // true = "$", false = "Bs"
             exchange_rate: 0.0, // Sin conexión / sin caché -> ambos lados muestran 0.00
@@ -318,7 +316,7 @@ fn fetch_rate_async(tx: std::sync::mpsc::Sender<(f64, String)>) {
     });
 }
 
-fn draw_txt(text: &str, x: f32, y: f32, size: f32, color: Color, font: Option<&Font>) {
+fn draw_styled_text(text: &str, x: f32, y: f32, size: f32, color: Color, font: Option<&Font>) {
     draw_text_ex(
         text,
         x,
@@ -440,8 +438,7 @@ fn draw_button_icon(label: &str, cx: f32, cy: f32, size: f32, color: Color, bg_c
 
 #[macroquad::main("Calc$")]
 async fn main() {
-    let font = load_ttf_font("assets/font.ttf").await.ok();
-    let font_ref = font.as_ref();
+    let custom_font = load_ttf_font_from_bytes(include_bytes!("../assets/font.ttf")).ok();
 
     let text_on_dark = Color::from_rgba(238, 234, 250, 255);
     let text_muted = Color::from_rgba(176, 168, 200, 255);
@@ -522,6 +519,7 @@ async fn main() {
         let gap = (w * 0.03).clamp(8.0, 18.0);
         let content_w = w - pad * 2.0;
         let dt = get_frame_time();
+        let font = custom_font.as_ref();
 
         // Actualizar y guardar la tasa y fecha cuando lleguen del hilo de red
         if let Ok((rate, date)) = rx.try_recv() {
@@ -594,14 +592,14 @@ async fn main() {
 
         if !state.rate_date.is_empty() {
             let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
-            let date_dim = measure_text(&state.rate_date, font_ref, date_font as u16, 1.0);
-            draw_txt(
+            let date_dim = measure_text(&state.rate_date, font, date_font as u16, 1.0);
+            draw_styled_text(
                 &state.rate_date,
                 sw_x + (sw_w - date_dim.width) * 0.5,
                 sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
                 date_font,
                 text_muted,
-                font_ref,
+                font,
             );
         }
 
@@ -624,32 +622,32 @@ async fn main() {
         draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
 
         let sw_font = (sw_h * 0.50).clamp(18.0, 28.0);
-        let bs_lbl_dim = measure_text("Bs", font_ref, sw_font as u16, 1.0);
-        let usd_lbl_dim = measure_text("$", font_ref, sw_font as u16, 1.0);
+        let bs_lbl_dim = measure_text("Bs", font, sw_font as u16, 1.0);
+        let usd_lbl_dim = measure_text("$", font, sw_font as u16, 1.0);
 
-        draw_txt(
+        draw_styled_text(
             "Bs",
             sw_x + sw_w * 0.25 - bs_lbl_dim.width * 0.5,
             sw_y + (sw_h + bs_lbl_dim.height) * 0.5 - 1.5,
             sw_font,
             if state.is_usd { text_muted } else { text_on_primary },
-            font_ref,
+            font,
         );
-        draw_txt(
+        draw_styled_text(
             "$",
             sw_x + sw_w * 0.75 - usd_lbl_dim.width * 0.5,
             sw_y + (sw_h + usd_lbl_dim.height) * 0.5 - 1.5,
             sw_font,
             if state.is_usd { text_on_primary } else { text_muted },
-            font_ref,
+            font,
         );
 
         let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
         let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
 
         let base_side_font = (bar_h * 0.24).clamp(18.0, 30.0);
-        let bs_base_dim = measure_text(&bs_txt, font_ref, base_side_font as u16, 1.0);
-        let usd_base_dim = measure_text(&usd_txt, font_ref, base_side_font as u16, 1.0);
+        let bs_base_dim = measure_text(&bs_txt, font, base_side_font as u16, 1.0);
+        let usd_base_dim = measure_text(&usd_txt, font, base_side_font as u16, 1.0);
         let widest = bs_base_dim.width.max(usd_base_dim.width);
         let side_scale = if widest > max_side_w {
             (max_side_w / widest).clamp(0.55, 1.0)
@@ -657,24 +655,24 @@ async fn main() {
             1.0
         };
         let side_font = base_side_font * side_scale;
-        let bs_num_dim = measure_text(&bs_txt, font_ref, side_font as u16, 1.0);
-        let usd_num_dim = measure_text(&usd_txt, font_ref, side_font as u16, 1.0);
+        let bs_num_dim = measure_text(&bs_txt, font, side_font as u16, 1.0);
+        let usd_num_dim = measure_text(&usd_txt, font, side_font as u16, 1.0);
 
-        draw_txt(
+        draw_styled_text(
             &bs_txt,
             pad + side_pad,
             top_safe + (bar_h + bs_num_dim.height) * 0.5 - 1.5,
             side_font,
             if state.is_usd { text_muted } else { text_on_dark },
-            font_ref,
+            font,
         );
-        draw_txt(
+        draw_styled_text(
             &usd_txt,
             pad + content_w - side_pad - usd_num_dim.width,
             top_safe + (bar_h + usd_num_dim.height) * 0.5 - 1.5,
             side_font,
             if state.is_usd { text_on_dark } else { text_muted },
-            font_ref,
+            font,
         );
 
         // 2. Panel de resultados (pantalla principal)
@@ -717,20 +715,20 @@ async fn main() {
             let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
             let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
             let toast_size = (w * 0.045).clamp(15.0, 22.0);
-            draw_txt(msg, menu_cx + menu_r + 14.0, display_y + 36.0, toast_size, toast_color, font_ref);
+            draw_styled_text(msg, menu_cx + menu_r + 14.0, display_y + 36.0, toast_size, toast_color, font);
         }
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
             let hint_size = (w * 0.065).clamp(20.0, 36.0);
-            let m = measure_text(&state.expression_hint, font_ref, hint_size as u16, 1.0);
-            draw_txt(
+            let m = measure_text(&state.expression_hint, font, hint_size as u16, 1.0);
+            draw_styled_text(
                 &state.expression_hint,
                 pad + content_w - m.width - 24.0,
                 display_y + display_h * 0.36,
                 hint_size,
                 text_muted,
-                font_ref,
+                font,
             );
         }
 
@@ -742,17 +740,17 @@ async fn main() {
             1.0
         };
         let num_size = base_font * scale;
-        let m_num = measure_text(&state.display, font_ref, num_size as u16, 1.0);
-        draw_txt(
+        let m_num = measure_text(&state.display, font, num_size as u16, 1.0);
+        draw_styled_text(
             &state.display,
             pad + content_w - m_num.width - 24.0,
             display_y + display_h * 0.78,
             num_size,
             text_on_dark,
-            font_ref,
+            font,
         );
 
-        // 3. Cuadrícula de botones
+        // 3. Cuadrícula de botones con estilo tactile mejorado
         let grid_top = display_y + display_h + gap * 1.4;
         let grid_h = h - grid_top - pad * 1.2;
         let rows = 5.0;
@@ -775,9 +773,10 @@ async fn main() {
                 }
             }
 
-            state.press_anim[i] = (state.press_anim[i] - dt * 5.5).max(0.0);
+            state.press_anim[i] = (state.press_anim[i] - dt * 6.0).max(0.0);
             let anim = state.press_anim[i];
-            let inset = anim * 5.0;
+            let ease = 1.0 - (1.0 - anim).powi(3);
+            let inset = ease * 4.5;
 
             let (mut color, text_color) = match b.kind {
                 BtnKind::Digit => (digit_bg, text_on_dark),
@@ -786,11 +785,15 @@ async fn main() {
                 BtnKind::Equals => (equals_bg, text_on_primary),
             };
 
-            if anim > 0.02 {
+            if ease > 0.01 {
+                let boost = match b.kind {
+                    BtnKind::Equals => 0.14,
+                    _ => 0.11,
+                } * ease;
                 color = Color::new(
-                    (color.r + 0.10 * anim).min(1.0),
-                    (color.g + 0.10 * anim).min(1.0),
-                    (color.b + 0.10 * anim).min(1.0),
+                    (color.r + boost).min(1.0),
+                    (color.g + boost).min(1.0),
+                    (color.b + boost).min(1.0),
                     1.0,
                 );
             }
@@ -799,49 +802,98 @@ async fn main() {
             let ry = by + inset;
             let rw = bw - inset * 2.0;
             let rh = bh - inset * 2.0;
-            let radius = (bw.min(bh) * 0.36) + anim * (bw.min(bh) * 0.14);
+            let min_side = rw.min(rh);
+            let radius = (min_side * 0.34) + ease * (min_side * 0.16);
 
-            let shadow_off = (1.0 - anim) * 3.5;
-            if shadow_off > 0.2 {
+            // Sombra suave de doble capa (se comprime al presionar)
+            let lift = 1.0 - ease;
+            if lift > 0.05 {
+                draw_rounded_rect(
+                    rx - 0.5,
+                    ry + lift * 5.0,
+                    rw + 1.0,
+                    rh,
+                    radius,
+                    Color::new(0.0, 0.0, 0.0, 0.16 * lift),
+                );
                 draw_rounded_rect(
                     rx,
-                    ry + shadow_off,
+                    ry + lift * 2.5,
                     rw,
                     rh,
                     radius,
-                    Color::new(0.0, 0.0, 0.0, 0.28),
+                    Color::new(0.0, 0.0, 0.0, 0.24 * lift),
                 );
             }
 
-            let border_color = match b.kind {
-                BtnKind::Equals => Color::new(1.0, 1.0, 1.0, 0.35),
-                _ => Color::new(1.0, 1.0, 1.0, 0.08 + anim * 0.08),
+            // Borde exterior luminoso sutil
+            let border_alpha = match b.kind {
+                BtnKind::Equals => 0.42 + ease * 0.12,
+                BtnKind::Operator => 0.18 + ease * 0.10,
+                _ => 0.09 + ease * 0.08,
             };
-            draw_rounded_rect(rx, ry, rw, rh, radius, border_color);
+            draw_rounded_rect(
+                rx,
+                ry,
+                rw,
+                rh,
+                radius,
+                Color::new(1.0, 1.0, 1.0, border_alpha),
+            );
+
+            // Cuerpo principal
+            let inner_r = (radius - 1.2).max(2.0);
             draw_rounded_rect(
                 rx + 1.2,
                 ry + 1.2,
                 rw - 2.4,
                 rh - 2.4,
-                (radius - 1.2).max(2.0),
+                inner_r,
                 color,
             );
 
-            let press_scale = 1.0 - anim * 0.08;
+            // Brillo superior sutil (efecto tactile / pillow)
+            let highlight_alpha = match b.kind {
+                BtnKind::Equals => 0.20,
+                BtnKind::Operator => 0.10,
+                _ => 0.055,
+            } * (0.65 + 0.35 * lift);
+            draw_rounded_rect(
+                rx + 2.5,
+                ry + 2.0,
+                rw - 5.0,
+                (rh * 0.46).max(6.0),
+                (inner_r * 0.85).max(2.0),
+                Color::new(1.0, 1.0, 1.0, highlight_alpha),
+            );
+
+            // Sombra inferior interna sutil para dar profundidad
+            let shade_h = (rh * 0.18).max(5.0);
+            draw_rounded_rect(
+                rx + 2.5,
+                ry + rh - shade_h - 1.8,
+                rw - 5.0,
+                shade_h,
+                (inner_r * 0.6).max(2.0),
+                Color::new(0.0, 0.0, 0.0, 0.10 * lift),
+            );
+
+            // Contenido centrado (ícono vectorial o texto con tu fuente .ttf)
+            let press_scale = 1.0 - ease * 0.07;
             let cx = bx + bw * 0.5;
             let cy = by + bh * 0.5;
             let icon_size = (bw.min(bh) * 0.42).clamp(24.0, 48.0) * press_scale;
 
             if !draw_button_icon(b.label, cx, cy, icon_size, text_color, color) {
                 let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0) * press_scale;
-                let tm = measure_text(b.label, font_ref, label_size as u16, 1.0);
-                draw_txt(
+                let tm = measure_text(b.label, font, label_size as u16, 1.0);
+                draw_styled_text(
                     b.label,
                     cx - tm.width * 0.5,
-                    cy + tm.height * 0.33,
+                    cy + tm.height * 0.34,
                     label_size,
                     text_color,
-                    font_ref,
+                    font,
                 );
             }
         }
@@ -867,7 +919,7 @@ async fn main() {
 
             for (idx, label) in items.iter().enumerate() {
                 let iy = menu_y + 6.0 + idx as f32 * item_h;
-                draw_txt(label, menu_x + 20.0, iy + item_h * 0.62, 20.0, text_on_dark, font_ref);
+                draw_styled_text(label, menu_x + 20.0, iy + item_h * 0.62, 20.0, text_on_dark, font);
 
                 if let Some(p) = click_pos {
                     if !menu_toggled
@@ -907,16 +959,16 @@ async fn main() {
             let hy = (h - hh) * 0.5;
 
             draw_rounded_rect(hx, hy, hw, hh, 28.0, display_container);
-            draw_txt("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark, font_ref);
-            draw_txt("Cerrar", hx + hw - 88.0, hy + 40.0, 18.0, equals_bg, font_ref);
+            draw_styled_text("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark, font);
+            draw_styled_text("Cerrar", hx + hw - 88.0, hy + 40.0, 18.0, equals_bg, font);
 
             if state.history.is_empty() {
-                draw_txt("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted, font_ref);
+                draw_styled_text("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted, font);
             } else {
                 for (i, (expr, res)) in state.history.iter().take(7).enumerate() {
                     let iy = hy + 68.0 + i as f32 * 52.0;
-                    draw_txt(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font_ref);
-                    draw_txt(res, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font_ref);
+                    draw_styled_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font);
+                    draw_styled_text(res, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font);
 
                     if let Some(p) = click_pos {
                         if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
