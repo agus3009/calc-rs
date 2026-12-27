@@ -32,6 +32,9 @@ struct CalcState {
     expression_hint: String,
     pressed_idx: Option<usize>,
     press_anim: Vec<f32>,
+    is_usd: bool,
+    exchange_rate: f64,
+    switch_anim: f32,
 }
 
 impl CalcState {
@@ -44,11 +47,26 @@ impl CalcState {
             expression_hint: String::new(),
             pressed_idx: None,
             press_anim: vec![0.0; btn_count],
+            is_usd: true,       // true = "$", false = "Bs"
+            exchange_rate: 0.0, // Sin conexión por ahora -> ambos lados muestran 0.00
+            switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
         }
     }
 
     fn current_val(&self) -> f64 {
         self.display.parse::<f64>().unwrap_or(0.0)
+    }
+
+    fn currency_pair(&self) -> (f64, f64) {
+        if self.exchange_rate <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let val = self.current_val();
+        if self.is_usd {
+            (val * self.exchange_rate, val)
+        } else {
+            (val, val / self.exchange_rate)
+        }
     }
 
     fn format_num(v: f64) -> String {
@@ -342,12 +360,127 @@ async fn main() {
         let h = screen_height();
         let pad = (w * 0.045).clamp(12.0, 28.0);
         let gap = (w * 0.03).clamp(8.0, 18.0);
+        let content_w = w - pad * 2.0;
+        let dt = get_frame_time();
 
-        // Panel superior (pantalla de resultados)
+        // Entrada táctil o ratón (capturada una sola vez para barra y teclado)
+        let mut click_pos: Option<Vec2> = None;
+        if is_mouse_button_pressed(MouseButton::Left) {
+            click_pos = Some(vec2(mouse_position().0, mouse_position().1));
+        }
+        for touch in touches() {
+            if touch.phase == TouchPhase::Started {
+                click_pos = Some(touch.position);
+            }
+        }
+
+        // 1. Recuadro superior con switch Bs / $ centrado y equivalentes a los lados
         let top_safe = (h * 0.04).max(16.0);
-        let display_h = (h * 0.30).max(160.0);
-        let display_w = w - pad * 2.0;
-        draw_rounded_rect(pad, top_safe, display_w, display_h, 36.0, display_container);
+        let bar_h = (h * 0.075).clamp(48.0, 72.0);
+        let bar_r = (bar_h * 0.42).min(28.0);
+
+        draw_rounded_rect(pad, top_safe, content_w, bar_h, bar_r, Color::new(1.0, 1.0, 1.0, 0.06));
+        draw_rounded_rect(
+            pad + 1.0,
+            top_safe + 1.0,
+            content_w - 2.0,
+            bar_h - 2.0,
+            (bar_r - 1.0).max(2.0),
+            display_container,
+        );
+
+        let sw_w = (content_w * 0.30).clamp(92.0, 136.0);
+        let sw_h = (bar_h * 0.62).clamp(32.0, 44.0);
+        let sw_x = pad + (content_w - sw_w) * 0.5;
+        let sw_y = top_safe + (bar_h - sw_h) * 0.5;
+        let sw_pad = 3.0;
+
+        if let Some(p) = click_pos {
+            if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
+                state.is_usd = !state.is_usd;
+            }
+        }
+
+        // Animación deslizante suave del switch
+        let target_anim = if state.is_usd { 1.0 } else { 0.0 };
+        state.switch_anim += (target_anim - state.switch_anim) * (dt * 14.0).min(1.0);
+
+        // Borde y fondo del track del switch
+        draw_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, Color::new(1.0, 1.0, 1.0, 0.14));
+        draw_rounded_rect(
+            sw_x + 1.0,
+            sw_y + 1.0,
+            sw_w - 2.0,
+            sw_h - 2.0,
+            (sw_h * 0.5 - 1.0).max(2.0),
+            digit_bg,
+        );
+
+        // Píldora activa deslizante
+        let pill_w = sw_w * 0.5 - sw_pad;
+        let pill_h = sw_h - sw_pad * 2.0;
+        let pill_x = sw_x + sw_pad + state.switch_anim * (sw_w * 0.5 - sw_pad);
+        draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
+
+        // Etiquetas "Bs" y "$"
+        let sw_font = (sw_h * 0.52).clamp(16.0, 24.0);
+        let bs_lbl_dim = measure_text("Bs", None, sw_font as u16, 1.0);
+        let usd_lbl_dim = measure_text("$", None, sw_font as u16, 1.0);
+
+        draw_text(
+            "Bs",
+            sw_x + sw_w * 0.25 - bs_lbl_dim.width * 0.5,
+            sw_y + (sw_h + bs_lbl_dim.height) * 0.5 - 1.5,
+            sw_font,
+            if state.is_usd { text_muted } else { text_on_primary },
+        );
+        draw_text(
+            "$",
+            sw_x + sw_w * 0.75 - usd_lbl_dim.width * 0.5,
+            sw_y + (sw_h + usd_lbl_dim.height) * 0.5 - 1.5,
+            sw_font,
+            if state.is_usd { text_on_primary } else { text_muted },
+        );
+
+        // Montos equivalentes a los lados (0.00 y 0.00 mientras exchange_rate == 0.0)
+        let (bs_val, usd_val) = state.currency_pair();
+        let bs_txt = format!("{:.2}", bs_val);
+        let usd_txt = format!("{:.2}", usd_val);
+        let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
+        let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
+
+        let base_side_font = (bar_h * 0.38).clamp(16.0, 26.0);
+        let bs_base_dim = measure_text(&bs_txt, None, base_side_font as u16, 1.0);
+        let usd_base_dim = measure_text(&usd_txt, None, base_side_font as u16, 1.0);
+        let widest = bs_base_dim.width.max(usd_base_dim.width);
+        let side_scale = if widest > max_side_w {
+            (max_side_w / widest).clamp(0.55, 1.0)
+        } else {
+            1.0
+        };
+        let side_font = base_side_font * side_scale;
+        let bs_num_dim = measure_text(&bs_txt, None, side_font as u16, 1.0);
+        let usd_num_dim = measure_text(&usd_txt, None, side_font as u16, 1.0);
+
+        draw_text(
+            &bs_txt,
+            pad + side_pad,
+            top_safe + (bar_h + bs_num_dim.height) * 0.5 - 1.5,
+            side_font,
+            if state.is_usd { text_muted } else { text_on_dark },
+        );
+        draw_text(
+            &usd_txt,
+            pad + content_w - side_pad - usd_num_dim.width,
+            top_safe + (bar_h + usd_num_dim.height) * 0.5 - 1.5,
+            side_font,
+            if state.is_usd { text_on_dark } else { text_muted },
+        );
+
+        // 2. Panel de resultados (pantalla principal)
+        let display_y = top_safe + bar_h + gap * 1.1;
+        let display_h = (h * 0.22).max(120.0);
+        draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
@@ -355,8 +488,8 @@ async fn main() {
             let m = measure_text(&state.expression_hint, None, hint_size as u16, 1.0);
             draw_text(
                 &state.expression_hint,
-                pad + display_w - m.width - 24.0,
-                top_safe + display_h * 0.40,
+                pad + content_w - m.width - 24.0,
+                display_y + display_h * 0.36,
                 hint_size,
                 text_muted,
             );
@@ -373,32 +506,19 @@ async fn main() {
         let m_num = measure_text(&state.display, None, num_size as u16, 1.0);
         draw_text(
             &state.display,
-            pad + display_w - m_num.width - 24.0,
-            top_safe + display_h * 0.78,
+            pad + content_w - m_num.width - 24.0,
+            display_y + display_h * 0.78,
             num_size,
             text_on_dark,
         );
 
-        // Cuadrícula de botones
-        let grid_top = top_safe + display_h + gap * 1.4;
+        // 3. Cuadrícula de botones
+        let grid_top = display_y + display_h + gap * 1.4;
         let grid_h = h - grid_top - pad * 1.2;
         let rows = 5.0;
         let cols = 4.0;
-        let cell_w = (display_w - gap * (cols - 1.0)) / cols;
+        let cell_w = (content_w - gap * (cols - 1.0)) / cols;
         let cell_h = (grid_h - gap * (rows - 1.0)) / rows;
-
-        // Entrada táctil o ratón
-        let mut click_pos: Option<Vec2> = None;
-        if is_mouse_button_pressed(MouseButton::Left) {
-            click_pos = Some(vec2(mouse_position().0, mouse_position().1));
-        }
-        for touch in touches() {
-            if touch.phase == TouchPhase::Started {
-                click_pos = Some(touch.position);
-            }
-        }
-
-        let dt = get_frame_time();
 
         for (i, b) in buttons.iter().enumerate() {
             let bx = pad + b.col as f32 * (cell_w + gap);
