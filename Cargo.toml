@@ -9,7 +9,8 @@ ureq = { version = "2", features = ["json"] }
 
 [package.metadata.android]
 package_name = "com.agustin.calcexpressive"
-label = "Calc M3"
+label = "Calc$"
+icon = "res/icon.png"
 version_code = 1
 version_name = "0.1.0"
 
