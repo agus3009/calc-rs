@@ -197,6 +197,102 @@ fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
     draw_circle(x + w - r, y + h - r, r, color);
 }
 
+fn draw_capsule_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
+    draw_line(x1, y1, x2, y2, thickness, color);
+    let r = thickness * 0.5;
+    draw_circle(x1, y1, r, color);
+    draw_circle(x2, y2, r, color);
+}
+
+fn draw_button_icon(label: &str, cx: f32, cy: f32, size: f32, color: Color, bg_color: Color) -> bool {
+    let t = (size * 0.14).max(2.6);
+
+    match label {
+        "+" => {
+            let r = size * 0.38;
+            draw_capsule_line(cx - r, cy, cx + r, cy, t, color);
+            draw_capsule_line(cx, cy - r, cx, cy + r, t, color);
+            true
+        }
+        "-" => {
+            let r = size * 0.36;
+            draw_capsule_line(cx - r, cy, cx + r, cy, t, color);
+            true
+        }
+        "×" => {
+            let r = size * 0.29;
+            draw_capsule_line(cx - r, cy - r, cx + r, cy + r, t, color);
+            draw_capsule_line(cx - r, cy + r, cx + r, cy - r, t, color);
+            true
+        }
+        "÷" => {
+            let r = size * 0.38;
+            let dot_off = size * 0.28;
+            let dot_r = t * 0.62;
+            draw_capsule_line(cx - r, cy, cx + r, cy, t, color);
+            draw_circle(cx, cy - dot_off, dot_r, color);
+            draw_circle(cx, cy + dot_off, dot_r, color);
+            true
+        }
+        "=" => {
+            let r = size * 0.36;
+            let off = size * 0.15;
+            draw_capsule_line(cx - r, cy - off, cx + r, cy - off, t, color);
+            draw_capsule_line(cx - r, cy + off, cx + r, cy + off, t, color);
+            true
+        }
+        "±" => {
+            let arm = size * 0.26;
+            let plus_cy = cy - size * 0.15;
+            let minus_y = cy + size * 0.30;
+            let t_sub = t * 0.88;
+            draw_capsule_line(cx - arm, plus_cy, cx + arm, plus_cy, t_sub, color);
+            draw_capsule_line(cx, plus_cy - arm, cx, plus_cy + arm, t_sub, color);
+            draw_capsule_line(cx - arm, minus_y, cx + arm, minus_y, t_sub, color);
+            true
+        }
+        "%" => {
+            let s = size * 0.32;
+            draw_capsule_line(cx - s, cy + s, cx + s, cy - s, t * 0.85, color);
+            let outer_r = size * 0.175;
+            let inner_r = size * 0.085;
+            let off_x = size * 0.26;
+            let off_y = size * 0.24;
+            draw_circle(cx - off_x, cy - off_y, outer_r, color);
+            draw_circle(cx - off_x, cy - off_y, inner_r, bg_color);
+            draw_circle(cx + off_x, cy + off_y, outer_r, color);
+            draw_circle(cx + off_x, cy + off_y, inner_r, bg_color);
+            true
+        }
+        "⌫" => {
+            let hw = size * 0.50;
+            let hh = size * 0.35;
+            let shoulder = cx - hw * 0.34;
+            let right = cx + hw;
+            let r = hh * 0.30;
+
+            draw_triangle(
+                vec2(cx - hw, cy),
+                vec2(shoulder, cy - hh),
+                vec2(shoulder, cy + hh),
+                color,
+            );
+            draw_rectangle(shoulder - 0.5, cy - hh, (right - r) - (shoulder - 0.5), hh * 2.0, color);
+            draw_rectangle(right - r, cy - hh + r, r, (hh - r) * 2.0, color);
+            draw_circle(right - r, cy - hh + r, r, color);
+            draw_circle(right - r, cy + hh - r, r, color);
+
+            let x_cx = (shoulder + right) * 0.50;
+            let xr = hh * 0.38;
+            let xt = (t * 0.78).max(2.0);
+            draw_capsule_line(x_cx - xr, cy - xr, x_cx + xr, cy + xr, xt, bg_color);
+            draw_capsule_line(x_cx - xr, cy + xr, x_cx + xr, cy - xr, xt, bg_color);
+            true
+        }
+        _ => false,
+    }
+}
+
 #[macroquad::main("CalcExpressive")]
 async fn main() {
     // Paleta Material 3 Expressive (Dark Tonal)
@@ -318,8 +414,9 @@ async fn main() {
             }
 
             // Animación elástica simple al tocar
-            state.press_anim[i] = (state.press_anim[i] - dt * 5.0).max(0.0);
-            let inset = state.press_anim[i] * 5.0;
+            state.press_anim[i] = (state.press_anim[i] - dt * 5.5).max(0.0);
+            let anim = state.press_anim[i];
+            let inset = anim * 5.0;
 
             let (mut color, text_color) = match b.kind {
                 BtnKind::Digit => (digit_bg, text_on_dark),
@@ -328,36 +425,68 @@ async fn main() {
                 BtnKind::Equals => (equals_bg, text_on_primary),
             };
 
-            if state.press_anim[i] > 0.05 {
+            if anim > 0.02 {
                 color = Color::new(
-                    (color.r + 0.08).min(1.0),
-                    (color.g + 0.08).min(1.0),
-                    (color.b + 0.08).min(1.0),
+                    (color.r + 0.10 * anim).min(1.0),
+                    (color.g + 0.10 * anim).min(1.0),
+                    (color.b + 0.10 * anim).min(1.0),
                     1.0,
                 );
             }
 
-            // Esquinas muy redondeadas tipo Material 3 Expressive (píldora al presionar)
-            let radius = (bw.min(bh) * 0.36) + state.press_anim[i] * (bw.min(bh) * 0.14);
+            let rx = bx + inset;
+            let ry = by + inset;
+            let rw = bw - inset * 2.0;
+            let rh = bh - inset * 2.0;
 
+            // Esquinas muy redondeadas tipo Material 3 Expressive (píldora al presionar)
+            let radius = (bw.min(bh) * 0.36) + anim * (bw.min(bh) * 0.14);
+
+            // Sombra sutil de elevación (se aplana al presionar)
+            let shadow_off = (1.0 - anim) * 3.5;
+            if shadow_off > 0.2 {
+                draw_rounded_rect(
+                    rx,
+                    ry + shadow_off,
+                    rw,
+                    rh,
+                    radius,
+                    Color::new(0.0, 0.0, 0.0, 0.28),
+                );
+            }
+
+            // Borde luminoso sutil + cuerpo del botón
+            let border_color = match b.kind {
+                BtnKind::Equals => Color::new(1.0, 1.0, 1.0, 0.35),
+                _ => Color::new(1.0, 1.0, 1.0, 0.08 + anim * 0.08),
+            };
+            draw_rounded_rect(rx, ry, rw, rh, radius, border_color);
             draw_rounded_rect(
-                bx + inset,
-                by + inset,
-                bw - inset * 2.0,
-                bh - inset * 2.0,
-                radius,
+                rx + 1.2,
+                ry + 1.2,
+                rw - 2.4,
+                rh - 2.4,
+                (radius - 1.2).max(2.0),
                 color,
             );
 
-            let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0);
-            let tm = measure_text(b.label, None, label_size as u16, 1.0);
-            draw_text(
-                b.label,
-                bx + (bw - tm.width) * 0.5,
-                by + (bh + tm.height * 0.65) * 0.5,
-                label_size,
-                text_color,
-            );
+            // Icono vectorial o texto centrado con leve escala al presionar
+            let press_scale = 1.0 - anim * 0.08;
+            let cx = bx + bw * 0.5;
+            let cy = by + bh * 0.5;
+            let icon_size = (bw.min(bh) * 0.42).clamp(24.0, 48.0) * press_scale;
+
+            if !draw_button_icon(b.label, cx, cy, icon_size, text_color, color) {
+                let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0) * press_scale;
+                let tm = measure_text(b.label, None, label_size as u16, 1.0);
+                draw_text(
+                    b.label,
+                    cx - tm.width * 0.5,
+                    cy + tm.height * 0.33,
+                    label_size,
+                    text_color,
+                );
+            }
         }
 
         next_frame().await;
