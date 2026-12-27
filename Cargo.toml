@@ -5,9 +5,13 @@ edition = "2021"
 
 [dependencies]
 macroquad = "0.4"
+ureq = { version = "2", features = ["json"] }
 
 [package.metadata.android]
 package_name = "com.agustin.calcexpressive"
 label = "Calc M3"
 version_code = 1
 version_name = "0.1.0"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
