@@ -263,6 +263,28 @@ fn save_rate(rate: f64, date: &str) {
     let _ = std::fs::write(path, format!("{}\n{}", rate, date));
 }
 
+fn measure_ui_text(text: &str, size: f32, font: &Font) -> TextDimensions {
+    measure_text(text, Some(font), size.round().max(1.0) as u16, 1.0)
+}
+
+fn draw_ui_text(text: &str, x: f32, y: f32, size: f32, color: Color, font: &Font) {
+    draw_text_ex(
+        text,
+        x,
+        y,
+        TextParams {
+            font: Some(font),
+            font_size: size.round().max(1.0) as u16,
+            color,
+            ..Default::default()
+        },
+    );
+}
+
+fn baseline_for_center(cy: f32, dim: &TextDimensions) -> f32 {
+    cy + dim.offset_y - dim.height * 0.5
+}
+
 fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
     let r = r.min(w * 0.5).min(h * 0.5);
     draw_rectangle(x + r, y, w - 2.0 * r, h, color);
@@ -371,6 +393,11 @@ fn draw_button_icon(label: &str, cx: f32, cy: f32, size: f32, color: Color, bg_c
 
 #[macroquad::main("CalcExpressive")]
 async fn main() {
+    // Fuente redondeada embebida (coloca Nunito-Bold.ttf, Fredoka-SemiBold.ttf o Rubik-SemiBold.ttf en assets/font.ttf)
+    let mut font = load_ttf_font_from_bytes(include_bytes!("../assets/font.ttf"))
+        .expect("No se pudo cargar assets/font.ttf");
+    font.set_filter(FilterMode::Linear);
+
     // Paleta Material 3 Expressive (Dark Tonal)
     let bg_surface = Color::from_rgba(18, 17, 24, 255);
     let display_container = Color::from_rgba(29, 27, 38, 255);
@@ -510,13 +537,14 @@ async fn main() {
         // Fecha de la tasa centrada arriba del switch
         if !state.rate_date.is_empty() {
             let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
-            let date_dim = measure_text(&state.rate_date, None, date_font as u16, 1.0);
-            draw_text(
+            let date_dim = measure_ui_text(&state.rate_date, date_font, &font);
+            draw_ui_text(
                 &state.rate_date,
                 sw_x + (sw_w - date_dim.width) * 0.5,
                 sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
                 date_font,
                 text_muted,
+                &font,
             );
         }
 
@@ -541,33 +569,36 @@ async fn main() {
         let pill_x = sw_x + sw_pad + state.switch_anim * (sw_w * 0.5 - sw_pad);
         draw_rounded_rect(pill_x, sw_y + sw_pad, pill_w, pill_h, pill_h * 0.5, equals_bg);
 
-        // Etiquetas "Bs" y "$"
-        let sw_font = (sw_h * 0.50).clamp(18.0, 28.0);
-        let bs_lbl_dim = measure_text("Bs", None, sw_font as u16, 1.0);
-        let usd_lbl_dim = measure_text("$", None, sw_font as u16, 1.0);
+        // Etiquetas "Bs" y "$" centradas con métricas reales TTF
+        let sw_font = (sw_h * 0.52).clamp(18.0, 28.0);
+        let sw_cy = sw_y + sw_h * 0.5;
+        let bs_lbl_dim = measure_ui_text("Bs", sw_font, &font);
+        let usd_lbl_dim = measure_ui_text("$", sw_font, &font);
 
-        draw_text(
+        draw_ui_text(
             "Bs",
             sw_x + sw_w * 0.25 - bs_lbl_dim.width * 0.5,
-            sw_y + (sw_h + bs_lbl_dim.height) * 0.5 - 1.5,
+            baseline_for_center(sw_cy, &bs_lbl_dim),
             sw_font,
             if state.is_usd { text_muted } else { text_on_primary },
+            &font,
         );
-        draw_text(
+        draw_ui_text(
             "$",
             sw_x + sw_w * 0.75 - usd_lbl_dim.width * 0.5,
-            sw_y + (sw_h + usd_lbl_dim.height) * 0.5 - 1.5,
+            baseline_for_center(sw_cy, &usd_lbl_dim),
             sw_font,
             if state.is_usd { text_on_primary } else { text_muted },
+            &font,
         );
 
         // Montos equivalentes a los lados
         let side_pad = (content_w * 0.045).clamp(12.0, 22.0);
         let max_side_w = (sw_x - pad - side_pad * 1.6).max(40.0);
 
-        let base_side_font = (bar_h * 0.24).clamp(18.0, 30.0);
-        let bs_base_dim = measure_text(&bs_txt, None, base_side_font as u16, 1.0);
-        let usd_base_dim = measure_text(&usd_txt, None, base_side_font as u16, 1.0);
+        let base_side_font = (bar_h * 0.25).clamp(18.0, 32.0);
+        let bs_base_dim = measure_ui_text(&bs_txt, base_side_font, &font);
+        let usd_base_dim = measure_ui_text(&usd_txt, base_side_font, &font);
         let widest = bs_base_dim.width.max(usd_base_dim.width);
         let side_scale = if widest > max_side_w {
             (max_side_w / widest).clamp(0.55, 1.0)
@@ -575,22 +606,25 @@ async fn main() {
             1.0
         };
         let side_font = base_side_font * side_scale;
-        let bs_num_dim = measure_text(&bs_txt, None, side_font as u16, 1.0);
-        let usd_num_dim = measure_text(&usd_txt, None, side_font as u16, 1.0);
+        let bs_num_dim = measure_ui_text(&bs_txt, side_font, &font);
+        let usd_num_dim = measure_ui_text(&usd_txt, side_font, &font);
+        let bar_cy = top_safe + bar_h * 0.5;
 
-        draw_text(
+        draw_ui_text(
             &bs_txt,
             pad + side_pad,
-            top_safe + (bar_h + bs_num_dim.height) * 0.5 - 1.5,
+            baseline_for_center(bar_cy, &bs_num_dim),
             side_font,
             if state.is_usd { text_muted } else { text_on_dark },
+            &font,
         );
-        draw_text(
+        draw_ui_text(
             &usd_txt,
             pad + content_w - side_pad - usd_num_dim.width,
-            top_safe + (bar_h + usd_num_dim.height) * 0.5 - 1.5,
+            baseline_for_center(bar_cy, &usd_num_dim),
             side_font,
             if state.is_usd { text_on_dark } else { text_muted },
+            &font,
         );
 
         // 2. Panel de resultados (pantalla principal)
@@ -611,37 +645,39 @@ async fn main() {
             let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
             let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
             let toast_size = (w * 0.048).clamp(16.0, 24.0);
-            draw_text(msg, pad + 24.0, display_y + display_h * 0.36, toast_size, toast_color);
+            draw_ui_text(msg, pad + 24.0, display_y + display_h * 0.36, toast_size, toast_color, &font);
         }
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
             let hint_size = (w * 0.065).clamp(20.0, 36.0);
-            let m = measure_text(&state.expression_hint, None, hint_size as u16, 1.0);
-            draw_text(
+            let m = measure_ui_text(&state.expression_hint, hint_size, &font);
+            draw_ui_text(
                 &state.expression_hint,
                 pad + content_w - m.width - 24.0,
                 display_y + display_h * 0.36,
                 hint_size,
                 text_muted,
+                &font,
             );
         }
 
         // Número principal
-        let base_font = (w * 0.16).clamp(42.0, 92.0);
+        let base_font = (w * 0.165).clamp(44.0, 96.0);
         let scale = if state.display.len() > 8 {
             (8.0 / state.display.len() as f32).clamp(0.55, 1.0)
         } else {
             1.0
         };
         let num_size = base_font * scale;
-        let m_num = measure_text(&state.display, None, num_size as u16, 1.0);
-        draw_text(
+        let m_num = measure_ui_text(&state.display, num_size, &font);
+        draw_ui_text(
             &state.display,
             pad + content_w - m_num.width - 24.0,
             display_y + display_h * 0.78,
             num_size,
             text_on_dark,
+            &font,
         );
 
         // 3. Cuadrícula de botones
@@ -722,21 +758,23 @@ async fn main() {
                 color,
             );
 
-            // Icono vectorial o texto centrado con leve escala al presionar
+            // Icono vectorial o texto centrado con métricas reales TTF
             let press_scale = 1.0 - anim * 0.08;
             let cx = bx + bw * 0.5;
             let cy = by + bh * 0.5;
             let icon_size = (bw.min(bh) * 0.42).clamp(24.0, 48.0) * press_scale;
 
             if !draw_button_icon(b.label, cx, cy, icon_size, text_color, color) {
-                let label_size = (bw.min(bh) * 0.38).clamp(24.0, 46.0) * press_scale;
-                let tm = measure_text(b.label, None, label_size as u16, 1.0);
-                draw_text(
+                let ratio = if b.label == "AC" { 0.33 } else { 0.40 };
+                let label_size = (bw.min(bh) * ratio).clamp(22.0, 48.0) * press_scale;
+                let tm = measure_ui_text(b.label, label_size, &font);
+                draw_ui_text(
                     b.label,
                     cx - tm.width * 0.5,
-                    cy + tm.height * 0.33,
+                    baseline_for_center(cy, &tm),
                     label_size,
                     text_color,
+                    &font,
                 );
             }
         }
