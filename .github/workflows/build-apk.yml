@@ -43,7 +43,7 @@ jobs:
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           rustup +1.95.0 target add armv7-linux-androideabi aarch64-linux-android i686-linux-android
-          cargo +1.95.0 install --locked --git https://github.com/hoklims/cargo-quad-apk --rev bdb61325ce1aecf09ed8969690f53c86c846c118
+          cargo +1.95.0 install --locked --git https://github.com/hoklims/cargo-quad-apk --rev bdb61325ce1aecf09ed8969690f53c86c846c118 cargo-quad-apk
           echo "RUSTUP_TOOLCHAIN=1.95.0" >> "$GITHUB_ENV"
 
       - name: Build APK
