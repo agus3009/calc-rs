@@ -51,3 +51,4 @@ jobs:
         with:
           name: calc-expressive-apk
           path: target/android-artifacts/release/apk/*.apk
+          if-no-files-found: error
