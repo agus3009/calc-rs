@@ -200,13 +200,7 @@ impl CalcState {
                 self.display = Self::format_num(v);
             }
             "%" => {
-                let val = self.current_val();
-                let v = match (self.accumulator, self.pending_op) {
-                    (Some(acc), Some(Op::Add)) | (Some(acc), Some(Op::Sub)) => {
-                        acc * (val / 100.0)
-                    }
-                    _ => val / 100.0,
-                };
+                let v = self.current_val() / 100.0;
                 self.display = Self::format_num(v);
                 self.reset_on_next_digit = true;
             }
@@ -237,8 +231,11 @@ impl CalcState {
                 }
                 self.pending_op = Some(new_op);
                 if let Some(acc) = self.accumulator {
-                    self.expression_hint =
-                        format!("{} {}", Self::format_num(acc), Self::op_symbol(new_op));
+                    self.expression_hint = format!(
+                        "{} {}",
+                        format_es(&Self::format_num(acc)),
+                        Self::op_symbol(new_op)
+                    );
                 }
                 self.reset_on_next_digit = true;
             }
@@ -248,9 +245,9 @@ impl CalcState {
                     let res = Self::apply_op(acc, b, op);
                     self.expression_hint = format!(
                         "{} {} {} =",
-                        Self::format_num(acc),
+                        format_es(&Self::format_num(acc)),
                         Self::op_symbol(op),
-                        Self::format_num(b)
+                        format_es(&Self::format_num(b))
                     );
                     let res_str = Self::format_num(res);
                     self.history
@@ -296,6 +293,37 @@ fn format_iso_date(iso: &str) -> String {
         }
     }
     String::new()
+}
+
+fn format_es(raw: &str) -> String {
+    if raw == "Error" || raw.contains('e') || raw.contains('E') {
+        return raw.replace('.', ",");
+    }
+
+    let (sign, rest) = if let Some(stripped) = raw.strip_prefix('-') {
+        ("-", stripped)
+    } else {
+        ("", raw)
+    };
+
+    let (int_part, dec_part) = match rest.split_once('.') {
+        Some((i, d)) => (i, Some(d)),
+        None => (rest, None),
+    };
+
+    let mut int_fmt = String::with_capacity(int_part.len() + int_part.len() / 3);
+    for (idx, ch) in int_part.chars().rev().enumerate() {
+        if idx > 0 && idx % 3 == 0 {
+            int_fmt.push('.');
+        }
+        int_fmt.push(ch);
+    }
+    let int_fmt: String = int_fmt.chars().rev().collect();
+
+    match dec_part {
+        Some(d) => format!("{}{},{}", sign, int_fmt, d),
+        None => format!("{}{}", sign, int_fmt),
+    }
 }
 
 fn load_saved_rate() -> (f64, String) {
@@ -647,8 +675,8 @@ async fn main() {
         let sw_pad = 3.0;
 
         let (bs_val, usd_val) = state.currency_pair();
-        let bs_txt = format!("{:.2}", bs_val);
-        let usd_txt = format!("{:.2}", usd_val);
+        let bs_txt = format_es(&format!("{:.2}", bs_val));
+        let usd_txt = format_es(&format!("{:.2}", usd_val));
 
         if !state.menu_open && !state.history_open {
             if let Some(p) = click_pos {
@@ -754,6 +782,8 @@ async fn main() {
         let display_h = (h * 0.15).max(124.0);
         draw_rounded_rect(pad, display_y, content_w, display_h, 36.0, display_container);
 
+        let display_fmt = format_es(&state.display);
+
         // Botón de 3 puntos (⋮) en la esquina superior izquierda
         let menu_r = 18.0;
         let menu_cx = pad + 30.0;
@@ -774,12 +804,11 @@ async fn main() {
             }
         }
 
-        // Toque en el panel principal para copiar el resultado
+        // Toque en el panel principal para copiar el resultado formateado
         if !menu_toggled && !state.menu_open && !state.history_open {
             if let Some(p) = click_pos {
                 if p.x >= pad && p.x <= pad + content_w && p.y >= display_y && p.y <= display_y + display_h {
-                    let to_copy = state.display.clone();
-                    state.copy_result(&to_copy, "Copiado");
+                    state.copy_result(&display_fmt, "Copiado");
                 }
             }
         }
@@ -806,17 +835,17 @@ async fn main() {
             );
         }
 
-        // Número principal
+        // Número principal formateado
         let base_font = (w * 0.16).clamp(42.0, 92.0);
-        let scale = if state.display.len() > 8 {
-            (8.0 / state.display.len() as f32).clamp(0.55, 1.0)
+        let scale = if display_fmt.len() > 8 {
+            (8.0 / display_fmt.len() as f32).clamp(0.50, 1.0)
         } else {
             1.0
         };
         let num_size = base_font * scale;
-        let m_num = measure_text(&state.display, font, num_size as u16, 1.0);
+        let m_num = measure_text(&display_fmt, font, num_size as u16, 1.0);
         draw_styled_text(
-            &state.display,
+            &display_fmt,
             pad + content_w - m_num.width - 24.0,
             display_y + display_h * 0.78,
             num_size,
@@ -1044,8 +1073,9 @@ async fn main() {
             } else {
                 for (i, (expr, res)) in state.history.iter().take(7).enumerate() {
                     let iy = hy + 68.0 + i as f32 * 52.0;
+                    let res_fmt = format_es(res);
                     draw_styled_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font);
-                    draw_styled_text(res, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font);
+                    draw_styled_text(&res_fmt, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font);
 
                     if let Some(p) = click_pos {
                         if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
