@@ -39,6 +39,22 @@ impl Theme {
             Theme::Esmeralda => "Tema: Esmeralda",
         }
     }
+
+    fn to_key(self) -> &'static str {
+        match self {
+            Theme::Lavanda => "lavanda",
+            Theme::Oceano => "oceano",
+            Theme::Esmeralda => "esmeralda",
+        }
+    }
+
+    fn from_key(s: &str) -> Self {
+        match s.trim() {
+            "oceano" => Theme::Oceano,
+            "esmeralda" => Theme::Esmeralda,
+            _ => Theme::Lavanda,
+        }
+    }
 }
 
 struct ButtonDef {
@@ -300,6 +316,33 @@ fn save_rate(rate: f64, date: &str) {
     let _ = std::fs::write(path, format!("{}\n{}", rate, date));
 }
 
+fn theme_cache_path() -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        std::path::PathBuf::from("/data/data/com.agustin.calcexpressive/files/theme.txt")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::path::PathBuf::from("theme.txt")
+    }
+}
+
+fn load_saved_theme() -> Theme {
+    std::fs::read_to_string(theme_cache_path())
+        .map(|s| Theme::from_key(&s))
+        .unwrap_or(Theme::Lavanda)
+}
+
+fn save_theme(theme: Theme) {
+    let path = theme_cache_path();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let _ = std::fs::write(path, theme.to_key());
+}
+
 fn fetch_rate_async(tx: std::sync::mpsc::Sender<(f64, String)>) {
     std::thread::spawn(move || {
         if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
@@ -498,6 +541,7 @@ async fn main() {
     let (saved_rate, saved_date) = load_saved_rate();
     state.exchange_rate = saved_rate;
     state.rate_date = saved_date;
+    state.theme = load_saved_theme();
 
     // Consulta en segundo plano sin bloquear el render loop
     let (tx, rx) = std::sync::mpsc::channel::<(f64, String)>();
@@ -958,7 +1002,10 @@ async fn main() {
                                 fetch_rate_async(tx.clone());
                             }
                             1 => state.history_open = true,
-                            2 => state.theme = state.theme.next(),
+                            2 => {
+                                state.theme = state.theme.next();
+                                save_theme(state.theme);
+                            }
                             _ => {}
                         }
                     }
