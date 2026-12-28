@@ -658,15 +658,7 @@ async fn main() {
         let bar_h = (h * 0.145).clamp(96.0, 180.0);
         let bar_r = (bar_h * 0.30).clamp(24.0, 36.0);
 
-        draw_rounded_rect(pad, top_safe, content_w, bar_h, bar_r, Color::new(1.0, 1.0, 1.0, 0.06));
-        draw_rounded_rect(
-            pad + 1.0,
-            top_safe + 1.0,
-            content_w - 2.0,
-            bar_h - 2.0,
-            (bar_r - 1.0).max(2.0),
-            display_container,
-        );
+        draw_rounded_rect(pad, top_safe, content_w, bar_h, bar_r, display_container);
 
         let sw_w = (content_w * 0.32).clamp(108.0, 160.0);
         let sw_h = (bar_h * 0.42).clamp(44.0, 62.0);
@@ -708,15 +700,7 @@ async fn main() {
         let target_anim = if state.is_usd { 1.0 } else { 0.0 };
         state.switch_anim += (target_anim - state.switch_anim) * (dt * 14.0).min(1.0);
 
-        draw_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, Color::new(1.0, 1.0, 1.0, 0.14));
-        draw_rounded_rect(
-            sw_x + 1.0,
-            sw_y + 1.0,
-            sw_w - 2.0,
-            sw_h - 2.0,
-            (sw_h * 0.5 - 1.0).max(2.0),
-            digit_bg,
-        );
+        draw_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, digit_bg);
 
         let pill_w = sw_w * 0.5 - sw_pad;
         let pill_h = sw_h - sw_pad * 2.0;
@@ -853,7 +837,7 @@ async fn main() {
             font,
         );
 
-        // 3. Cuadrícula de botones con estilo tactile limpio
+        // 3. Cuadrícula de botones planos (Material 3 Expressive)
         let grid_top = display_y + display_h + gap * 1.4;
         let grid_h = h - grid_top - pad * 1.2;
         let rows = 5.0;
@@ -906,80 +890,9 @@ async fn main() {
             let rw = bw - inset * 2.0;
             let rh = bh - inset * 2.0;
             let min_side = rw.min(rh);
-            let radius = (min_side * 0.34) + ease * (min_side * 0.16);
+            let radius = (min_side * 0.44) + ease * (min_side * 0.06);
 
-            // Sombra suave de doble capa (se comprime al presionar)
-            let lift = 1.0 - ease;
-            if lift > 0.05 {
-                draw_rounded_rect(
-                    rx - 0.5,
-                    ry + lift * 5.0,
-                    rw + 1.0,
-                    rh,
-                    radius,
-                    Color::new(0.0, 0.0, 0.0, 0.16 * lift),
-                );
-                draw_rounded_rect(
-                    rx,
-                    ry + lift * 2.5,
-                    rw,
-                    rh,
-                    radius,
-                    Color::new(0.0, 0.0, 0.0, 0.24 * lift),
-                );
-            }
-
-            // Borde exterior luminoso sutil
-            let border_alpha = match b.kind {
-                BtnKind::Equals => 0.42 + ease * 0.12,
-                BtnKind::Operator => 0.18 + ease * 0.10,
-                _ => 0.09 + ease * 0.08,
-            };
-            draw_rounded_rect(
-                rx,
-                ry,
-                rw,
-                rh,
-                radius,
-                Color::new(1.0, 1.0, 1.0, border_alpha),
-            );
-
-            // Cuerpo principal
-            let inner_r = (radius - 1.2).max(2.0);
-            draw_rounded_rect(
-                rx + 1.2,
-                ry + 1.2,
-                rw - 2.4,
-                rh - 2.4,
-                inner_r,
-                color,
-            );
-
-            // Brillo superior sutil (efecto tactile / pillow)
-            let highlight_alpha = match b.kind {
-                BtnKind::Equals => 0.20,
-                BtnKind::Operator => 0.10,
-                _ => 0.055,
-            } * (0.65 + 0.35 * lift);
-            draw_rounded_rect(
-                rx + 2.5,
-                ry + 2.0,
-                rw - 5.0,
-                (rh * 0.46).max(6.0),
-                (inner_r * 0.85).max(2.0),
-                Color::new(1.0, 1.0, 1.0, highlight_alpha),
-            );
-
-            // Sombra inferior interna sutil para dar profundidad
-            let shade_h = (rh * 0.18).max(5.0);
-            draw_rounded_rect(
-                rx + 2.5,
-                ry + rh - shade_h - 1.8,
-                rw - 5.0,
-                shade_h,
-                (inner_r * 0.6).max(2.0),
-                Color::new(0.0, 0.0, 0.0, 0.10 * lift),
-            );
+            draw_rounded_rect(rx, ry, rw, rh, radius, color);
 
             // Contenido centrado (ícono vectorial o texto con tu fuente .ttf)
             let press_scale = 1.0 - ease * 0.07;
