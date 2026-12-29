@@ -200,7 +200,11 @@ impl CalcState {
                 self.display = Self::format_num(v);
             }
             "%" => {
-                let v = self.current_val() / 100.0;
+                let val = self.current_val();
+                let v = match (self.accumulator, self.pending_op) {
+                    (Some(acc), Some(Op::Add | Op::Sub)) => acc * (val / 100.0),
+                    _ => val / 100.0,
+                };
                 self.display = Self::format_num(v);
                 self.reset_on_next_digit = true;
             }
