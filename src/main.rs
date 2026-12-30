@@ -254,10 +254,13 @@ impl CalcState {
                         format_es(&Self::format_num(b))
                     );
                     let res_str = Self::format_num(res);
-                    self.history
-                        .insert(0, (self.expression_hint.clone(), res_str.clone()));
-                    if self.history.len() > 20 {
-                        self.history.pop();
+                    if res_str != "Error" {
+                        self.history
+                            .insert(0, (self.expression_hint.clone(), res_str.clone()));
+                        if self.history.len() > 20 {
+                            self.history.pop();
+                        }
+                        save_history(&self.history);
                     }
                     self.display = res_str;
                     self.accumulator = None;
@@ -379,6 +382,47 @@ fn save_theme(theme: Theme) {
         }
     }
     let _ = std::fs::write(path, theme.to_key());
+}
+
+fn history_cache_path() -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        std::path::PathBuf::from("/data/data/com.agustin.calcexpressive/files/history.txt")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::path::PathBuf::from("history.txt")
+    }
+}
+
+fn load_saved_history() -> Vec<(String, String)> {
+    let Ok(content) = std::fs::read_to_string(history_cache_path()) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .filter_map(|line| {
+            let (expr, res) = line.split_once('\t')?;
+            Some((expr.to_string(), res.to_string()))
+        })
+        .take(20)
+        .collect()
+}
+
+fn save_history(history: &[(String, String)]) {
+    let path = history_cache_path();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let body = history
+        .iter()
+        .take(20)
+        .map(|(expr, res)| format!("{}\t{}", expr, res))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let _ = std::fs::write(path, body);
 }
 
 fn fetch_rate_async(tx: std::sync::mpsc::Sender<(f64, String)>) {
@@ -580,6 +624,7 @@ async fn main() {
     state.exchange_rate = saved_rate;
     state.rate_date = saved_date;
     state.theme = load_saved_theme();
+    state.history = load_saved_history();
 
     // Consulta en segundo plano sin bloquear el render loop
     let (tx, rx) = std::sync::mpsc::channel::<(f64, String)>();
@@ -985,12 +1030,27 @@ async fn main() {
 
             draw_rounded_rect(hx, hy, hw, hh, 28.0, display_container);
             draw_styled_text("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark, font);
+            if !state.history.is_empty() {
+                draw_styled_text("Limpiar", hx + hw - 176.0, hy + 40.0, 18.0, text_muted, font);
+            }
             draw_styled_text("Cerrar", hx + hw - 88.0, hy + 40.0, 18.0, equals_bg, font);
+
+            if let Some(p) = click_pos {
+                let on_clear = !state.history.is_empty()
+                    && p.x >= hx + hw - 190.0 && p.x < hx + hw - 100.0
+                    && p.y >= hy && p.y <= hy + 60.0;
+                if on_clear {
+                    state.history.clear();
+                    save_history(&state.history);
+                    click_pos = None;
+                }
+            }
 
             if state.history.is_empty() {
                 draw_styled_text("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted, font);
             } else {
-                for (i, (expr, res)) in state.history.iter().take(7).enumerate() {
+                let max_rows = (((hh - 76.0) / 52.0).floor() as usize).max(1);
+                for (i, (expr, res)) in state.history.iter().take(max_rows).enumerate() {
                     let iy = hy + 68.0 + i as f32 * 52.0;
                     let res_fmt = format_es(res);
                     draw_styled_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font);
@@ -999,7 +1059,10 @@ async fn main() {
                     if let Some(p) = click_pos {
                         if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
                             state.display = res.clone();
+                            state.reset_on_next_digit = true;
                             state.history_open = false;
+                            click_pos = None;
+                            break;
                         }
                     }
                 }
