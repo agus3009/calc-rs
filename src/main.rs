@@ -817,14 +817,15 @@ async fn main() {
 
         let display_fmt = format_es(&state.display);
 
-        // Botón de 3 puntos (⋮) en la esquina superior izquierda
-        let menu_r = 18.0;
-        let menu_cx = pad + 30.0;
-        let menu_cy = display_y + 30.0;
+                // Botón de 3 puntos (⋮) en la esquina superior izquierda
+        let menu_r = 36.0;
+        let menu_cx = pad + 48.0;
+        let menu_cy = display_y + 48.0;
         draw_circle(menu_cx, menu_cy, menu_r, Color::new(1.0, 1.0, 1.0, 0.08));
-        for dy in [-6.0_f32, 0.0, 6.0] {
-            draw_circle(menu_cx, menu_cy + dy, 2.3, text_muted);
+        for dy in [-12.0_f32, 0.0, 12.0] {
+            draw_circle(menu_cx, menu_cy + dy, 4.6, text_muted);
         }
+
 
         let mut menu_toggled = false;
         if let Some(p) = click_pos {
@@ -851,8 +852,8 @@ async fn main() {
             let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
             let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
             let toast_size = (w * 0.045).clamp(15.0, 22.0);
-            draw_styled_text(msg, menu_cx + menu_r + 14.0, display_y + 36.0, toast_size, toast_color, font);
-        }
+                    draw_styled_text(msg, menu_cx + menu_r + 14.0, menu_cy + toast_size * 0.35, toast_size, toast_color, font);
+}
 
         // Expresión previa (hint)
         if !state.expression_hint.is_empty() {
