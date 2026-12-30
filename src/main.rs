@@ -200,7 +200,11 @@ impl CalcState {
                 self.display = Self::format_num(v);
             }
             "%" => {
-                let v = self.current_val() / 100.0;
+                let val = self.current_val();
+                let v = match (self.accumulator, self.pending_op) {
+                    (Some(acc), Some(Op::Add | Op::Sub)) => acc * (val / 100.0),
+                    _ => val / 100.0,
+                };
                 self.display = Self::format_num(v);
                 self.reset_on_next_digit = true;
             }
@@ -943,6 +947,7 @@ async fn main() {
                         && p.y >= iy && p.y <= iy + item_h
                     {
                         state.menu_open = false;
+                        click_pos = None;
                         match idx {
                             0 => {
                                 state.copied_msg = Some("Actualizando...");
@@ -956,6 +961,7 @@ async fn main() {
                             }
                             _ => {}
                         }
+                        break;
                     }
                 }
             }
