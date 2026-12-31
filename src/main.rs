@@ -57,6 +57,69 @@ impl Theme {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RateSource {
+    Oficial,
+    Paralelo,
+    Custom,
+}
+
+impl RateSource {
+    const ALL: [RateSource; 3] = [
+        RateSource::Oficial,
+        RateSource::Paralelo,
+        RateSource::Custom,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "BCV Oficial",
+            RateSource::Paralelo => "Paralelo (USDT)",
+            RateSource::Custom => "Personalizada",
+        }
+    }
+
+    fn short_label(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "BCV",
+            RateSource::Paralelo => "USDT",
+            RateSource::Custom => "PERS",
+        }
+    }
+
+    fn url(self) -> Option<&'static str> {
+        match self {
+            RateSource::Oficial => Some("https://ve.dolarapi.com/v1/dolares/oficial"),
+            RateSource::Paralelo => Some("https://ve.dolarapi.com/v1/dolares/paralelo"),
+            RateSource::Custom => None,
+        }
+    }
+
+    fn to_key(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "oficial",
+            RateSource::Paralelo => "paralelo",
+            RateSource::Custom => "custom",
+        }
+    }
+
+    fn from_key(s: &str) -> Self {
+        match s.trim() {
+            "paralelo" => RateSource::Paralelo,
+            "custom" => RateSource::Custom,
+            _ => RateSource::Oficial,
+        }
+    }
+
+    fn cache_file(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "rate_oficial.txt",
+            RateSource::Paralelo => "rate_paralelo.txt",
+            RateSource::Custom => "rate_custom.txt",
+        }
+    }
+}
+
 struct ButtonDef {
     label: &'static str,
     kind: BtnKind,
@@ -70,16 +133,20 @@ struct CalcState {
     accumulator: Option<f64>,
     pending_op: Option<Op>,
     reset_on_next_digit: bool,
+    percent_applied: bool,
     expression_hint: String,
     press_anim: Vec<f32>,
     is_usd: bool,
     exchange_rate: f64,
     rate_date: String,
+    rate_source: RateSource,
     switch_anim: f32,
     copied_msg: Option<&'static str>,
     copied_timer: f32,
     menu_open: bool,
     history_open: bool,
+    rate_open: bool,
+    custom_rate_open: bool,
     history: Vec<(String, String)>,
     theme: Theme,
 }
@@ -91,16 +158,20 @@ impl CalcState {
             accumulator: None,
             pending_op: None,
             reset_on_next_digit: false,
+            percent_applied: false,
             expression_hint: String::new(),
             press_anim: vec![0.0; btn_count],
             is_usd: true,       // true = "$", false = "Bs"
             exchange_rate: 0.0, // Sin conexión / sin caché -> ambos lados muestran 0.00
             rate_date: String::new(),
+            rate_source: RateSource::Oficial,
             switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
             copied_msg: None,
             copied_timer: 0.0,
             menu_open: false,
             history_open: false,
+            rate_open: false,
+            custom_rate_open: false,
             history: Vec::new(),
             theme: Theme::Lavanda,
         }
@@ -128,6 +199,60 @@ impl CalcState {
         self.copied_timer = 1.2;
     }
 
+    fn paste_from_clipboard(&mut self) {
+        let Some(raw) = macroquad::miniquad::window::clipboard_get() else {
+            self.copied_msg = Some("Portapapeles vacío");
+            self.copied_timer = 1.2;
+            return;
+        };
+
+        if let Some(val) = parse_clipboard_num(&raw) {
+            self.display = Self::format_num(val);
+            self.reset_on_next_digit = false;
+            self.percent_applied = false;
+            self.copied_msg = Some("Pegado");
+        } else {
+            self.copied_msg = Some("Sin número válido");
+        }
+        self.copied_timer = 1.2;
+    }
+
+    fn apply_custom_rate(&mut self, val: f64) {
+        if val > 0.0 && val.is_finite() {
+            self.rate_source = RateSource::Custom;
+            self.exchange_rate = val;
+            self.rate_date.clear();
+            save_rate_source(RateSource::Custom);
+            save_rate(RateSource::Custom, val, "");
+            self.custom_rate_open = false;
+            self.copied_msg = Some("Tasa guardada");
+            self.copied_timer = 1.4;
+        } else {
+            self.copied_msg = Some("Tasa inválida");
+            self.copied_timer = 1.4;
+        }
+    }
+
+    fn rate_header_text(&self) -> String {
+        let short = self.rate_source.short_label();
+        match self.rate_source {
+            RateSource::Custom => {
+                if self.exchange_rate > 0.0 {
+                    format!("{} {}", short, format_es(&Self::format_num(self.exchange_rate)))
+                } else {
+                    short.to_string()
+                }
+            }
+            RateSource::Oficial | RateSource::Paralelo => {
+                if self.rate_date.is_empty() {
+                    short.to_string()
+                } else {
+                    format!("{} {}", short, self.rate_date)
+                }
+            }
+        }
+    }
+
     fn format_num(v: f64) -> String {
         if v.is_nan() || v.is_infinite() {
             return "Error".to_string();
@@ -151,7 +276,7 @@ impl CalcState {
             Op::Sub => a - b,
             Op::Mul => a * b,
             Op::Div => {
-                if b.abs() < f64::EPSILON {
+                if b == 0.0 {
                     f64::NAN
                 } else {
                     a / b
@@ -180,6 +305,7 @@ impl CalcState {
                 self.accumulator = None;
                 self.pending_op = None;
                 self.reset_on_next_digit = false;
+                self.percent_applied = false;
                 self.expression_hint.clear();
             }
             "⌫" => {
@@ -194,6 +320,7 @@ impl CalcState {
                 } else {
                     self.display = "0".to_string();
                 }
+                self.percent_applied = false;
             }
             "±" => {
                 let v = -self.current_val();
@@ -207,6 +334,7 @@ impl CalcState {
                 };
                 self.display = Self::format_num(v);
                 self.reset_on_next_digit = true;
+                self.percent_applied = true;
             }
             "." => {
                 if self.reset_on_next_digit {
@@ -215,6 +343,7 @@ impl CalcState {
                 } else if !self.display.contains('.') {
                     self.display.push('.');
                 }
+                self.percent_applied = false;
             }
             "+" | "-" | "×" | "÷" => {
                 let new_op = match label {
@@ -225,7 +354,7 @@ impl CalcState {
                 };
                 let val = self.current_val();
                 if let (Some(acc), Some(prev_op)) = (self.accumulator, self.pending_op) {
-                    if !self.reset_on_next_digit {
+                    if !self.reset_on_next_digit || self.percent_applied {
                         let res = Self::apply_op(acc, val, prev_op);
                         self.display = Self::format_num(res);
                         self.accumulator = Some(res);
@@ -242,6 +371,7 @@ impl CalcState {
                     );
                 }
                 self.reset_on_next_digit = true;
+                self.percent_applied = false;
             }
             "=" => {
                 if let (Some(acc), Some(op)) = (self.accumulator, self.pending_op) {
@@ -254,15 +384,19 @@ impl CalcState {
                         format_es(&Self::format_num(b))
                     );
                     let res_str = Self::format_num(res);
-                    self.history
-                        .insert(0, (self.expression_hint.clone(), res_str.clone()));
-                    if self.history.len() > 20 {
-                        self.history.pop();
+                    if res_str != "Error" {
+                        self.history
+                            .insert(0, (self.expression_hint.clone(), res_str.clone()));
+                        if self.history.len() > 20 {
+                            self.history.pop();
+                        }
+                        save_history(&self.history);
                     }
                     self.display = res_str;
                     self.accumulator = None;
                     self.pending_op = None;
                     self.reset_on_next_digit = true;
+                    self.percent_applied = false;
                 }
             }
             digit => {
@@ -272,20 +406,153 @@ impl CalcState {
                 } else if self.display.len() < 12 {
                     self.display.push_str(digit);
                 }
+                self.percent_applied = false;
             }
         }
     }
 }
 
-fn rate_cache_path() -> std::path::PathBuf {
+fn parse_clipboard_num(raw: &str) -> Option<f64> {
+    let mut token = String::new();
+    let mut started = false;
+    let mut is_neg = false;
+
+    for ch in raw.chars() {
+        if ch.is_ascii_digit() {
+            started = true;
+            token.push(ch);
+        } else if ch == '-' && !started {
+            is_neg = true;
+        } else if (ch == '.' || ch == ',') && started {
+            token.push(ch);
+        } else if started {
+            break;
+        } else {
+            is_neg = false;
+        }
+    }
+
+    let token = token.trim_end_matches(|c| c == '.' || c == ',');
+    if token.is_empty() {
+        return None;
+    }
+
+    let normalized = match (token.rfind('.'), token.rfind(',')) {
+        (Some(last_dot), Some(last_comma)) => {
+            if last_comma > last_dot {
+                token.replace('.', "").replace(',', ".")
+            } else {
+                token.replace(',', "")
+            }
+        }
+        (None, Some(_)) => {
+            if token.matches(',').count() > 1 {
+                token.replace(',', "")
+            } else {
+                token.replace(',', ".")
+            }
+        }
+        (Some(_), None) => {
+            if token.matches('.').count() > 1 {
+                token.replace('.', "")
+            } else {
+                token.to_string()
+            }
+        }
+        (None, None) => token.to_string(),
+    };
+
+    let val = normalized.parse::<f64>().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some(if is_neg { -val } else { val })
+}
+
+fn cache_path(filename: &str) -> std::path::PathBuf {
     #[cfg(target_os = "android")]
     {
-        std::path::PathBuf::from("/data/data/com.agustin.calcexpressive/files/rate.txt")
+        std::path::PathBuf::from(format!(
+            "/data/data/com.agustin.calcexpressive/files/{}",
+            filename
+        ))
     }
     #[cfg(not(target_os = "android"))]
     {
-        std::path::PathBuf::from("rate.txt")
+        std::path::PathBuf::from(filename)
     }
+}
+
+fn write_cache(filename: &str, body: &str) {
+    let path = cache_path(filename);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let _ = std::fs::write(path, body);
+}
+
+fn load_saved_rate(src: RateSource) -> (f64, String) {
+    let Ok(content) = std::fs::read_to_string(cache_path(src.cache_file())) else {
+        return (0.0, String::new());
+    };
+    let mut lines = content.lines();
+    let rate = lines
+        .next()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|&r| r > 0.0)
+        .unwrap_or(0.0);
+    let date = lines.next().unwrap_or("").trim().to_string();
+    (rate, date)
+}
+
+fn save_rate(src: RateSource, rate: f64, date: &str) {
+    write_cache(src.cache_file(), &format!("{}\n{}", rate, date));
+}
+
+fn load_saved_rate_source() -> RateSource {
+    std::fs::read_to_string(cache_path("rate_source.txt"))
+        .map(|s| RateSource::from_key(&s))
+        .unwrap_or(RateSource::Oficial)
+}
+
+fn save_rate_source(src: RateSource) {
+    write_cache("rate_source.txt", src.to_key());
+}
+
+fn load_saved_theme() -> Theme {
+    std::fs::read_to_string(cache_path("theme.txt"))
+        .map(|s| Theme::from_key(&s))
+        .unwrap_or(Theme::Lavanda)
+}
+
+fn save_theme(theme: Theme) {
+    write_cache("theme.txt", theme.to_key());
+}
+
+fn load_saved_history() -> Vec<(String, String)> {
+    let Ok(content) = std::fs::read_to_string(cache_path("history.txt")) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .filter_map(|line| {
+            let (expr, res) = line.split_once('\t')?;
+            Some((expr.to_string(), res.to_string()))
+        })
+        .take(20)
+        .collect()
+}
+
+fn save_history(history: &[(String, String)]) {
+    let body = history
+        .iter()
+        .take(20)
+        .map(|(expr, res)| format!("{}\t{}", expr, res))
+        .collect::<Vec<_>>()
+        .join("\n");
+    write_cache("history.txt", &body);
 }
 
 fn format_iso_date(iso: &str) -> String {
@@ -293,7 +560,8 @@ fn format_iso_date(iso: &str) -> String {
     let mut parts = date_part.split('-');
     if let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) {
         if y.len() == 4 && m.len() == 2 && d.len() == 2 {
-            return format!("{}/{}/{}", d, m, y);
+            let yy = y.get(2..).unwrap_or(y);
+            return format!("{}/{}/{}", d, m, yy);
         }
     }
     String::new()
@@ -330,70 +598,31 @@ fn format_es(raw: &str) -> String {
     }
 }
 
-fn load_saved_rate() -> (f64, String) {
-    let Ok(content) = std::fs::read_to_string(rate_cache_path()) else {
-        return (0.0, String::new());
+fn fetch_rate_async(
+    tx: std::sync::mpsc::Sender<Result<(RateSource, f64, String), ()>>,
+    source: RateSource,
+) {
+    let Some(url) = source.url() else {
+        return;
     };
-    let mut lines = content.lines();
-    let rate = lines
-        .next()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|&r| r > 0.0)
-        .unwrap_or(0.0);
-    let date = lines.next().unwrap_or("").trim().to_string();
-    (rate, date)
-}
-
-fn save_rate(rate: f64, date: &str) {
-    let path = rate_cache_path();
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-    }
-    let _ = std::fs::write(path, format!("{}\n{}", rate, date));
-}
-
-fn theme_cache_path() -> std::path::PathBuf {
-    #[cfg(target_os = "android")]
-    {
-        std::path::PathBuf::from("/data/data/com.agustin.calcexpressive/files/theme.txt")
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        std::path::PathBuf::from("theme.txt")
-    }
-}
-
-fn load_saved_theme() -> Theme {
-    std::fs::read_to_string(theme_cache_path())
-        .map(|s| Theme::from_key(&s))
-        .unwrap_or(Theme::Lavanda)
-}
-
-fn save_theme(theme: Theme) {
-    let path = theme_cache_path();
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-    }
-    let _ = std::fs::write(path, theme.to_key());
-}
-
-fn fetch_rate_async(tx: std::sync::mpsc::Sender<(f64, String)>) {
     std::thread::spawn(move || {
-        if let Ok(resp) = ureq::get("https://ve.dolarapi.com/v1/dolares/oficial").call() {
-            if let Ok(json) = resp.into_json::<ureq::serde_json::Value>() {
-                if let Some(rate) = json["promedio"].as_f64() {
-                    let date = json["fechaActualizacion"]
-                        .as_str()
-                        .map(format_iso_date)
-                        .unwrap_or_default();
-                    let _ = tx.send((rate, date));
-                }
-            }
-        }
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(8))
+            .build();
+        let res = agent
+            .get(url)
+            .call()
+            .ok()
+            .and_then(|resp| resp.into_json::<ureq::serde_json::Value>().ok())
+            .and_then(|json| {
+                let rate = json["promedio"].as_f64().filter(|&r| r > 0.0)?;
+                let date = json["fechaActualizacion"]
+                    .as_str()
+                    .map(format_iso_date)
+                    .unwrap_or_default();
+                Some((source, rate, date))
+            });
+        let _ = tx.send(res.ok_or(()));
     });
 }
 
@@ -411,6 +640,21 @@ fn draw_styled_text(text: &str, x: f32, y: f32, size: f32, color: Color, font: O
     );
 }
 
+// Tabla precalculada de (cos, sin) para un cuarto de círculo (11 puntos, 0°..=90°)
+const QUARTER: [(f32, f32); 11] = [
+    (1.000000, 0.000000),
+    (0.987688, 0.156434),
+    (0.951057, 0.309017),
+    (0.891007, 0.453990),
+    (0.809017, 0.587785),
+    (0.707107, 0.707107),
+    (0.587785, 0.809017),
+    (0.453990, 0.891007),
+    (0.309017, 0.951057),
+    (0.156434, 0.987688),
+    (0.000000, 1.000000),
+];
+
 fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
@@ -421,27 +665,22 @@ fn draw_rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
         return;
     }
 
-    const SEGMENTS: usize = 10;
-    let corners = [
-        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0),                 // superior derecha
-        (x + w - r, y + h - r, 0.0, std::f32::consts::FRAC_PI_2),              // inferior derecha
-        (x + r, y + h - r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI), // inferior izquierda
-        (x + r, y + r, std::f32::consts::PI, std::f32::consts::PI * 1.5),      // superior izquierda
-    ];
+    let mut pts = [Vec2::ZERO; 44];
+    let tr = (x + w - r, y + r);
+    let br = (x + w - r, y + h - r);
+    let bl = (x + r, y + h - r);
+    let tl = (x + r, y + r);
 
-    let mut pts = Vec::with_capacity(4 * (SEGMENTS + 1));
-    for (cx, cy, start, end) in corners {
-        for s in 0..=SEGMENTS {
-            let t = s as f32 / SEGMENTS as f32;
-            let angle = start + (end - start) * t;
-            pts.push(vec2(cx + angle.cos() * r, cy + angle.sin() * r));
-        }
+    for (s, &(c, sn)) in QUARTER.iter().enumerate() {
+        pts[s] = vec2(tr.0 + sn * r, tr.1 - c * r);
+        pts[11 + s] = vec2(br.0 + c * r, br.1 + sn * r);
+        pts[22 + s] = vec2(bl.0 - sn * r, bl.1 + c * r);
+        pts[33 + s] = vec2(tl.0 - c * r, tl.1 - sn * r);
     }
 
     let center = vec2(x + w * 0.5, y + h * 0.5);
-    let n = pts.len();
-    for i in 0..n {
-        draw_triangle(center, pts[i], pts[(i + 1) % n], color);
+    for i in 0..44 {
+        draw_triangle(center, pts[i], pts[(i + 1) % 44], color);
     }
 }
 
@@ -576,14 +815,22 @@ async fn main() {
     ];
 
     let mut state = CalcState::new(buttons.len());
-    let (saved_rate, saved_date) = load_saved_rate();
+    state.rate_source = load_saved_rate_source();
+    let (saved_rate, saved_date) = load_saved_rate(state.rate_source);
     state.exchange_rate = saved_rate;
     state.rate_date = saved_date;
     state.theme = load_saved_theme();
+    state.history = load_saved_history();
 
-    // Consulta en segundo plano sin bloquear el render loop
-    let (tx, rx) = std::sync::mpsc::channel::<(f64, String)>();
-    fetch_rate_async(tx.clone());
+    let mut display_press_active = false;
+    let mut display_press_time: f32 = 0.0;
+    let mut display_long_fired = false;
+
+    // Consulta en segundo plano sin bloquear el render loop (solo si no es personalizada)
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(RateSource, f64, String), ()>>();
+    if state.rate_source.url().is_some() {
+        fetch_rate_async(tx.clone(), state.rate_source);
+    }
 
     loop {
         let (bg_surface, display_container, digit_bg, action_bg, operator_bg, equals_bg, text_on_primary) =
@@ -628,13 +875,21 @@ async fn main() {
         let font = custom_font.as_ref();
 
         // Actualizar y guardar la tasa y fecha cuando lleguen del hilo de red
-        if let Ok((rate, date)) = rx.try_recv() {
-            if rate > 0.0 {
-                state.exchange_rate = rate;
-                state.rate_date = date;
-                save_rate(state.exchange_rate, &state.rate_date);
-                state.copied_msg = Some("Tasa actualizada");
-                state.copied_timer = 1.4;
+        if let Ok(result) = rx.try_recv() {
+            match result {
+                Ok((src, rate, date)) => {
+                    save_rate(src, rate, &date);
+                    if src == state.rate_source {
+                        state.exchange_rate = rate;
+                        state.rate_date = date;
+                        state.copied_msg = Some("Tasa actualizada");
+                        state.copied_timer = 1.4;
+                    }
+                }
+                Err(()) => {
+                    state.copied_msg = Some("Sin conexión");
+                    state.copied_timer = 1.6;
+                }
             }
         }
 
@@ -657,6 +912,9 @@ async fn main() {
             }
         }
 
+        let overlay_open =
+            state.menu_open || state.history_open || state.rate_open || state.custom_rate_open;
+
         // 1. Recuadro superior con switch Bs / $ centrado y equivalentes a los lados
         let top_safe = (h * 0.04).max(16.0);
         let bar_h = (h * 0.145).clamp(96.0, 180.0);
@@ -674,7 +932,7 @@ async fn main() {
         let bs_txt = format_es(&format!("{:.2}", bs_val));
         let usd_txt = format_es(&format!("{:.2}", usd_val));
 
-        if !state.menu_open && !state.history_open {
+        if !overlay_open {
             if let Some(p) = click_pos {
                 if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
                     state.is_usd = !state.is_usd;
@@ -688,18 +946,25 @@ async fn main() {
             }
         }
 
-        if !state.rate_date.is_empty() {
-            let date_font = (bar_h * 0.145).clamp(13.0, 20.0);
-            let date_dim = measure_text(&state.rate_date, font, date_font as u16, 1.0);
-            draw_styled_text(
-                &state.rate_date,
-                sw_x + (sw_w - date_dim.width) * 0.5,
-                sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
-                date_font,
-                text_muted,
-                font,
-            );
-        }
+        // Etiqueta superior: ej. "BCV 30/12/26", "PAR 30/12/26", "PERS 45,50"
+        let header_label = state.rate_header_text();
+        let base_date_font = (bar_h * 0.145).clamp(12.0, 20.0);
+        let base_date_dim = measure_text(&header_label, font, base_date_font as u16, 1.0);
+        let max_date_w = sw_w + 24.0;
+        let date_font = if base_date_dim.width > max_date_w {
+            (base_date_font * (max_date_w / base_date_dim.width)).clamp(10.0, base_date_font)
+        } else {
+            base_date_font
+        };
+        let date_dim = measure_text(&header_label, font, date_font as u16, 1.0);
+        draw_styled_text(
+            &header_label,
+            sw_x + (sw_w - date_dim.width) * 0.5,
+            sw_y - (bar_h * 0.08).clamp(8.0, 14.0),
+            date_font,
+            text_muted,
+            font,
+        );
 
         let target_anim = if state.is_usd { 1.0 } else { 0.0 };
         state.switch_anim += (target_anim - state.switch_anim) * (dt * 14.0).min(1.0);
@@ -772,13 +1037,13 @@ async fn main() {
 
         let display_fmt = format_es(&state.display);
 
-        // Botón de 3 puntos (⋮) en la esquina superior izquierda
-        let menu_r = 18.0;
-        let menu_cx = pad + 30.0;
-        let menu_cy = display_y + 30.0;
+        // Botón de 3 puntos (⋮) en la esquina superior izquierda (doble de tamaño)
+        let menu_r = 36.0;
+        let menu_cx = pad + 48.0;
+        let menu_cy = display_y + 48.0;
         draw_circle(menu_cx, menu_cy, menu_r, Color::new(1.0, 1.0, 1.0, 0.08));
-        for dy in [-6.0_f32, 0.0, 6.0] {
-            draw_circle(menu_cx, menu_cy + dy, 2.3, text_muted);
+        for dy in [-12.0_f32, 0.0, 12.0] {
+            draw_circle(menu_cx, menu_cy + dy, 4.6, text_muted);
         }
 
         let mut menu_toggled = false;
@@ -788,25 +1053,65 @@ async fn main() {
             if dx * dx + dy * dy <= (menu_r + 8.0).powi(2) {
                 state.menu_open = !state.menu_open;
                 state.history_open = false;
+                state.rate_open = false;
+                state.custom_rate_open = false;
                 menu_toggled = true;
             }
         }
 
-        // Toque en el panel principal para copiar el resultado formateado
-        if !menu_toggled && !state.menu_open && !state.history_open {
+        // Toque corto en el panel principal = copiar / mantener 0.40 s = pegar
+        if overlay_open || menu_toggled {
+            display_press_active = false;
+            display_press_time = 0.0;
+            display_long_fired = false;
+        } else {
             if let Some(p) = click_pos {
                 if p.x >= pad && p.x <= pad + content_w && p.y >= display_y && p.y <= display_y + display_h {
-                    state.copy_result(&display_fmt, "Copiado");
+                    display_press_active = true;
+                    display_press_time = 0.0;
+                    display_long_fired = false;
+                }
+            }
+
+            if display_press_active {
+                let pointer_down = is_mouse_button_down(MouseButton::Left)
+                    || touches().iter().any(|t| {
+                        matches!(
+                            t.phase,
+                            TouchPhase::Started | TouchPhase::Stationary | TouchPhase::Moved
+                        )
+                    });
+
+                if pointer_down {
+                    display_press_time += dt;
+                    if !display_long_fired && display_press_time >= 0.40 {
+                        state.paste_from_clipboard();
+                        display_long_fired = true;
+                    }
+                } else {
+                    if !display_long_fired {
+                        state.copy_result(&display_fmt, "Copiado");
+                    }
+                    display_press_active = false;
+                    display_press_time = 0.0;
+                    display_long_fired = false;
                 }
             }
         }
 
-        // Aviso temporal "Copiado" / "Actualizando..." junto al botón de menú
+        // Aviso temporal junto al botón de menú
         if let Some(msg) = state.copied_msg {
             let alpha = (state.copied_timer / 0.4).clamp(0.0, 1.0);
             let toast_color = Color::new(equals_bg.r, equals_bg.g, equals_bg.b, alpha);
             let toast_size = (w * 0.045).clamp(15.0, 22.0);
-            draw_styled_text(msg, menu_cx + menu_r + 14.0, display_y + 36.0, toast_size, toast_color, font);
+            draw_styled_text(
+                msg,
+                menu_cx + menu_r + 14.0,
+                menu_cy + toast_size * 0.35,
+                toast_size,
+                toast_color,
+                font,
+            );
         }
 
         // Expresión previa (hint)
@@ -855,7 +1160,7 @@ async fn main() {
             let bw = cell_w * b.col_span as f32 + gap * (b.col_span as f32 - 1.0);
             let bh = cell_h;
 
-            if !menu_toggled && !state.menu_open && !state.history_open {
+            if !menu_toggled && !overlay_open {
                 if let Some(p) = click_pos {
                     if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
                         state.on_button(b.label);
@@ -918,28 +1223,38 @@ async fn main() {
             }
         }
 
-        // 4. Menú desplegable flotante
+        // 4. Menú desplegable flotante (texto +75 %)
         if state.menu_open {
             let menu_x = pad + 12.0;
             let menu_y = menu_cy + menu_r + 10.0;
-            let menu_w = (content_w * 0.62).clamp(200.0, 260.0);
-            let item_h = 50.0;
-            let items = ["Actualizar tasa", "Historial", state.theme.name()];
-            let menu_h = item_h * items.len() as f32 + 12.0;
+            let item_font = 35.0;
+            let item_h = 88.0;
+            let items = [
+                "Actualizar tasa",
+                "Cambiar tasa",
+                "Historial",
+                state.theme.name(),
+            ];
+            let max_label_w = items
+                .iter()
+                .map(|lbl| measure_text(lbl, font, item_font as u16, 1.0).width)
+                .fold(0.0_f32, f32::max);
+            let menu_w = (max_label_w + 48.0).min(content_w - 24.0).max(260.0);
+            let menu_h = item_h * items.len() as f32 + 16.0;
 
-            draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 20.0, Color::new(1.0, 1.0, 1.0, 0.14));
+            draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 24.0, Color::new(1.0, 1.0, 1.0, 0.14));
             draw_rounded_rect(
                 menu_x + 1.0,
                 menu_y + 1.0,
                 menu_w - 2.0,
                 menu_h - 2.0,
-                19.0,
+                23.0,
                 display_container,
             );
 
             for (idx, label) in items.iter().enumerate() {
-                let iy = menu_y + 6.0 + idx as f32 * item_h;
-                draw_styled_text(label, menu_x + 20.0, iy + item_h * 0.62, 20.0, text_on_dark, font);
+                let iy = menu_y + 8.0 + idx as f32 * item_h;
+                draw_styled_text(label, menu_x + 24.0, iy + item_h * 0.64, item_font, text_on_dark, font);
 
                 if let Some(p) = click_pos {
                     if !menu_toggled
@@ -947,19 +1262,27 @@ async fn main() {
                         && p.y >= iy && p.y <= iy + item_h
                     {
                         state.menu_open = false;
+                        click_pos = None;
                         match idx {
                             0 => {
-                                state.copied_msg = Some("Actualizando...");
-                                state.copied_timer = 1.5;
-                                fetch_rate_async(tx.clone());
+                                if state.rate_source.url().is_some() {
+                                    state.copied_msg = Some("Actualizando...");
+                                    state.copied_timer = 1.5;
+                                    fetch_rate_async(tx.clone(), state.rate_source);
+                                } else {
+                                    state.copied_msg = Some("Tasa personalizada");
+                                    state.copied_timer = 1.4;
+                                }
                             }
-                            1 => state.history_open = true,
-                            2 => {
+                            1 => state.rate_open = true,
+                            2 => state.history_open = true,
+                            3 => {
                                 state.theme = state.theme.next();
                                 save_theme(state.theme);
                             }
                             _ => {}
                         }
+                        break;
                     }
                 }
             }
@@ -973,41 +1296,242 @@ async fn main() {
             }
         }
 
-        // 5. Panel de Historial
+        // 5. Panel de Historial (texto +75 %)
         if state.history_open {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
-            let hw = content_w * 0.92;
-            let hh = (h * 0.55).clamp(280.0, 500.0);
+            let hw = content_w * 0.94;
+            let hh = (h * 0.68).clamp(380.0, 720.0);
             let hx = (w - hw) * 0.5;
             let hy = (h - hh) * 0.5;
 
-            draw_rounded_rect(hx, hy, hw, hh, 28.0, display_container);
-            draw_styled_text("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark, font);
-            draw_styled_text("Cerrar", hx + hw - 88.0, hy + 40.0, 18.0, equals_bg, font);
+            let title_size = 46.0;
+            let btn_size = 32.0;
+            let header_h = 74.0;
+            let footer_h = 68.0;
+            let row_step = 90.0;
+            let footer_y = hy + hh - 24.0;
+
+            draw_rounded_rect(hx, hy, hw, hh, 30.0, display_container);
+            draw_styled_text("Historial", hx + 24.0, hy + 54.0, title_size, text_on_dark, font);
+
+            let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
+            let close_x = hx + hw - close_dim.width - 24.0;
+            draw_styled_text("Cerrar", close_x, footer_y, btn_size, equals_bg, font);
+
+            let clear_dim = measure_text("Limpiar", font, btn_size as u16, 1.0);
+            let clear_x = hx + 24.0;
+            if !state.history.is_empty() {
+                draw_styled_text("Limpiar", clear_x, footer_y, btn_size, text_muted, font);
+            }
+
+            if let Some(p) = click_pos {
+                let on_clear = !state.history.is_empty()
+                    && p.x >= clear_x - 10.0 && p.x <= clear_x + clear_dim.width + 10.0
+                    && p.y >= hy + hh - footer_h && p.y <= hy + hh;
+                if on_clear {
+                    state.history.clear();
+                    save_history(&state.history);
+                    click_pos = None;
+                }
+            }
 
             if state.history.is_empty() {
-                draw_styled_text("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted, font);
+                draw_styled_text("Sin operaciones aún", hx + 24.0, hy + header_h + 48.0, 35.0, text_muted, font);
             } else {
-                for (i, (expr, res)) in state.history.iter().take(7).enumerate() {
-                    let iy = hy + 68.0 + i as f32 * 52.0;
+                let max_rows = (((hh - header_h - footer_h) / row_step).floor() as usize).max(1);
+                for (i, (expr, res)) in state.history.iter().take(max_rows).enumerate() {
+                    let iy = hy + header_h + i as f32 * row_step;
                     let res_fmt = format_es(res);
-                    draw_styled_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font);
-                    draw_styled_text(&res_fmt, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font);
+                    draw_styled_text(expr, hx + 24.0, iy + 30.0, 28.0, text_muted, font);
+                    draw_styled_text(&res_fmt, hx + 24.0, iy + 70.0, 39.0, text_on_dark, font);
 
                     if let Some(p) = click_pos {
-                        if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
+                        if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + row_step - 4.0 {
                             state.display = res.clone();
+                            state.reset_on_next_digit = true;
+                            state.percent_applied = false;
+                            if state.pending_op.is_none() {
+                                state.expression_hint.clear();
+                            }
                             state.history_open = false;
+                            click_pos = None;
+                            break;
                         }
                     }
                 }
             }
 
             if let Some(p) = click_pos {
-                let on_close = p.x >= hx + hw - 100.0 && p.x <= hx + hw && p.y >= hy && p.y <= hy + 60.0;
+                let on_close = p.x >= close_x - 10.0 && p.x <= hx + hw
+                    && p.y >= hy + hh - footer_h && p.y <= hy + hh;
                 let outside = p.x < hx || p.x > hx + hw || p.y < hy || p.y > hy + hh;
                 if on_close || outside {
                     state.history_open = false;
+                }
+            }
+        }
+
+        // 6. Panel de Cambiar tasa (texto +75 %)
+        if state.rate_open {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
+            let rw = content_w * 0.94;
+            let row_h = 96.0;
+            let header_h = 78.0;
+            let footer_h = 68.0;
+            let rh = (header_h + footer_h + RateSource::ALL.len() as f32 * row_h).clamp(240.0, 560.0);
+            let rx = (w - rw) * 0.5;
+            let ry = (h - rh) * 0.5;
+
+            let title_size = 46.0;
+            let btn_size = 32.0;
+            let name_size = 37.0;
+            let badge_size = 28.0;
+            let footer_y = ry + rh - 24.0;
+
+            draw_rounded_rect(rx, ry, rw, rh, 30.0, display_container);
+            draw_styled_text("Cambiar tasa", rx + 24.0, ry + 54.0, title_size, text_on_dark, font);
+
+            let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
+            let close_x = rx + rw - close_dim.width - 24.0;
+            draw_styled_text("Cerrar", close_x, footer_y, btn_size, equals_bg, font);
+
+            let badge_dim = measure_text("Activa", font, badge_size as u16, 1.0);
+
+            for (i, &src) in RateSource::ALL.iter().enumerate() {
+                let iy = ry + header_h + i as f32 * row_h;
+                let selected = src == state.rate_source;
+
+                if selected {
+                    draw_rounded_rect(rx + 16.0, iy, rw - 32.0, row_h - 10.0, 20.0, digit_bg);
+                }
+
+                draw_styled_text(
+                    src.name(),
+                    rx + 28.0,
+                    iy + (row_h - 10.0) * 0.64,
+                    name_size,
+                    if selected { equals_bg } else { text_on_dark },
+                    font,
+                );
+
+                if selected {
+                    draw_styled_text(
+                        "Activa",
+                        rx + rw - badge_dim.width - 28.0,
+                        iy + (row_h - 10.0) * 0.62,
+                        badge_size,
+                        text_muted,
+                        font,
+                    );
+                }
+
+                if let Some(p) = click_pos {
+                    if p.x >= rx + 16.0 && p.x <= rx + rw - 16.0
+                        && p.y >= iy && p.y <= iy + row_h - 10.0
+                    {
+                        if src == RateSource::Custom {
+                            state.rate_open = false;
+                            state.custom_rate_open = true;
+                        } else {
+                            state.rate_source = src;
+                            save_rate_source(src);
+                            let (cached_rate, cached_date) = load_saved_rate(src);
+                            state.exchange_rate = cached_rate;
+                            state.rate_date = cached_date;
+                            state.rate_open = false;
+                            state.copied_msg = Some("Actualizando...");
+                            state.copied_timer = 1.5;
+                            fetch_rate_async(tx.clone(), src);
+                        }
+                        click_pos = None;
+                        break;
+                    }
+                }
+            }
+
+            if let Some(p) = click_pos {
+                let on_close = p.x >= close_x - 10.0 && p.x <= rx + rw
+                    && p.y >= ry + rh - footer_h && p.y <= ry + rh;
+                let outside = p.x < rx || p.x > rx + rw || p.y < ry || p.y > ry + rh;
+                if on_close || outside {
+                    state.rate_open = false;
+                }
+            }
+        }
+
+        // 7. Panel de Tasa personalizada (texto +75 %)
+        if state.custom_rate_open {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
+            let cw = content_w * 0.94;
+            let row_h = 96.0;
+            let header_h = 78.0;
+            let footer_h = 68.0;
+            let ch = header_h + footer_h + row_h * 2.0;
+            let cx = (w - cw) * 0.5;
+            let cy = (h - ch) * 0.5;
+
+            let title_size = 44.0;
+            let btn_size = 32.0;
+            let item_size = 34.0;
+            let footer_y = cy + ch - 24.0;
+
+            draw_rounded_rect(cx, cy, cw, ch, 30.0, display_container);
+            draw_styled_text("Tasa personalizada", cx + 24.0, cy + 54.0, title_size, text_on_dark, font);
+
+            let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
+            let close_x = cx + cw - close_dim.width - 24.0;
+            draw_styled_text("Cerrar", close_x, footer_y, btn_size, equals_bg, font);
+
+            let screen_val = state.current_val();
+            let row1_y = cy + header_h;
+            let row1_label = if screen_val > 0.0 {
+                format!("Usar pantalla ({})", format_es(&CalcState::format_num(screen_val)))
+            } else {
+                "Usar pantalla (escribe un número)".to_string()
+            };
+            draw_rounded_rect(cx + 16.0, row1_y, cw - 32.0, row_h - 10.0, 20.0, digit_bg);
+            draw_styled_text(
+                &row1_label,
+                cx + 28.0,
+                row1_y + (row_h - 10.0) * 0.64,
+                item_size,
+                if screen_val > 0.0 { text_on_dark } else { text_muted },
+                font,
+            );
+
+            let row2_y = row1_y + row_h;
+            draw_rounded_rect(cx + 16.0, row2_y, cw - 32.0, row_h - 10.0, 20.0, digit_bg);
+            draw_styled_text(
+                "Pegar del portapapeles",
+                cx + 28.0,
+                row2_y + (row_h - 10.0) * 0.64,
+                item_size,
+                text_on_dark,
+                font,
+            );
+
+            if let Some(p) = click_pos {
+                let on_row1 = p.x >= cx + 16.0 && p.x <= cx + cw - 16.0
+                    && p.y >= row1_y && p.y <= row1_y + row_h - 10.0;
+                let on_row2 = p.x >= cx + 16.0 && p.x <= cx + cw - 16.0
+                    && p.y >= row2_y && p.y <= row2_y + row_h - 10.0;
+                let on_close = p.x >= close_x - 10.0 && p.x <= cx + cw
+                    && p.y >= cy + ch - footer_h && p.y <= cy + ch;
+                let outside = p.x < cx || p.x > cx + cw || p.y < cy || p.y > cy + ch;
+
+                if on_row1 {
+                    state.apply_custom_rate(screen_val);
+                } else if on_row2 {
+                    let parsed = macroquad::miniquad::window::clipboard_get()
+                        .and_then(|raw| parse_clipboard_num(&raw));
+                    if let Some(val) = parsed {
+                        state.apply_custom_rate(val);
+                    } else {
+                        state.copied_msg = Some("Sin número válido");
+                        state.copied_timer = 1.4;
+                    }
+                } else if on_close || outside {
+                    state.custom_rate_open = false;
                 }
             }
         }
