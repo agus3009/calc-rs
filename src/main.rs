@@ -1142,33 +1142,38 @@ async fn main() {
             }
         }
 
-        // 4. Menú desplegable flotante
+        // 4. Menú desplegable flotante (texto +75 %)
         if state.menu_open {
             let menu_x = pad + 12.0;
             let menu_y = menu_cy + menu_r + 10.0;
-            let menu_w = (content_w * 0.62).clamp(200.0, 260.0);
-            let item_h = 50.0;
+            let item_font = 35.0;
+            let item_h = 88.0;
             let items = [
                 "Actualizar tasa",
                 "Cambiar tasa",
                 "Historial",
                 state.theme.name(),
             ];
-            let menu_h = item_h * items.len() as f32 + 12.0;
+            let max_label_w = items
+                .iter()
+                .map(|lbl| measure_text(lbl, font, item_font as u16, 1.0).width)
+                .fold(0.0_f32, f32::max);
+            let menu_w = (max_label_w + 48.0).min(content_w - 24.0).max(260.0);
+            let menu_h = item_h * items.len() as f32 + 16.0;
 
-            draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 20.0, Color::new(1.0, 1.0, 1.0, 0.14));
+            draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 24.0, Color::new(1.0, 1.0, 1.0, 0.14));
             draw_rounded_rect(
                 menu_x + 1.0,
                 menu_y + 1.0,
                 menu_w - 2.0,
                 menu_h - 2.0,
-                19.0,
+                23.0,
                 display_container,
             );
 
             for (idx, label) in items.iter().enumerate() {
-                let iy = menu_y + 6.0 + idx as f32 * item_h;
-                draw_styled_text(label, menu_x + 20.0, iy + item_h * 0.62, 20.0, text_on_dark, font);
+                let iy = menu_y + 8.0 + idx as f32 * item_h;
+                draw_styled_text(label, menu_x + 24.0, iy + item_h * 0.64, item_font, text_on_dark, font);
 
                 if let Some(p) = click_pos {
                     if !menu_toggled
@@ -1205,32 +1210,38 @@ async fn main() {
             }
         }
 
-        // 5. Panel de Historial
+        // 5. Panel de Historial (texto +75 %)
         if state.history_open {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
-            let hw = content_w * 0.92;
-            let hh = (h * 0.55).clamp(280.0, 500.0);
+            let hw = content_w * 0.94;
+            let hh = (h * 0.68).clamp(380.0, 720.0);
             let hx = (w - hw) * 0.5;
             let hy = (h - hh) * 0.5;
 
-            draw_rounded_rect(hx, hy, hw, hh, 28.0, display_container);
-            draw_styled_text("Historial", hx + 24.0, hy + 42.0, 26.0, text_on_dark, font);
+            let title_size = 46.0;
+            let btn_size = 32.0;
+            let header_h = 74.0;
+            let footer_h = 68.0;
+            let row_step = 90.0;
+            let footer_y = hy + hh - 24.0;
 
-            let btn_size = 18.0;
+            draw_rounded_rect(hx, hy, hw, hh, 30.0, display_container);
+            draw_styled_text("Historial", hx + 24.0, hy + 54.0, title_size, text_on_dark, font);
+
             let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
             let close_x = hx + hw - close_dim.width - 24.0;
-            draw_styled_text("Cerrar", close_x, hy + 40.0, btn_size, equals_bg, font);
+            draw_styled_text("Cerrar", close_x, footer_y, btn_size, equals_bg, font);
 
             let clear_dim = measure_text("Limpiar", font, btn_size as u16, 1.0);
-            let clear_x = close_x - clear_dim.width - 24.0;
+            let clear_x = hx + 24.0;
             if !state.history.is_empty() {
-                draw_styled_text("Limpiar", clear_x, hy + 40.0, btn_size, text_muted, font);
+                draw_styled_text("Limpiar", clear_x, footer_y, btn_size, text_muted, font);
             }
 
             if let Some(p) = click_pos {
                 let on_clear = !state.history.is_empty()
                     && p.x >= clear_x - 10.0 && p.x <= clear_x + clear_dim.width + 10.0
-                    && p.y >= hy && p.y <= hy + 60.0;
+                    && p.y >= hy + hh - footer_h && p.y <= hy + hh;
                 if on_clear {
                     state.history.clear();
                     save_history(&state.history);
@@ -1239,17 +1250,17 @@ async fn main() {
             }
 
             if state.history.is_empty() {
-                draw_styled_text("Sin operaciones aún", hx + 24.0, hy + 100.0, 20.0, text_muted, font);
+                draw_styled_text("Sin operaciones aún", hx + 24.0, hy + header_h + 48.0, 35.0, text_muted, font);
             } else {
-                let max_rows = (((hh - 76.0) / 52.0).floor() as usize).max(1);
+                let max_rows = (((hh - header_h - footer_h) / row_step).floor() as usize).max(1);
                 for (i, (expr, res)) in state.history.iter().take(max_rows).enumerate() {
-                    let iy = hy + 68.0 + i as f32 * 52.0;
+                    let iy = hy + header_h + i as f32 * row_step;
                     let res_fmt = format_es(res);
-                    draw_styled_text(expr, hx + 24.0, iy + 18.0, 16.0, text_muted, font);
-                    draw_styled_text(&res_fmt, hx + 24.0, iy + 40.0, 22.0, text_on_dark, font);
+                    draw_styled_text(expr, hx + 24.0, iy + 30.0, 28.0, text_muted, font);
+                    draw_styled_text(&res_fmt, hx + 24.0, iy + 70.0, 39.0, text_on_dark, font);
 
                     if let Some(p) = click_pos {
-                        if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + 48.0 {
+                        if p.x >= hx && p.x <= hx + hw && p.y >= iy && p.y <= iy + row_step - 4.0 {
                             state.display = res.clone();
                             state.reset_on_next_digit = true;
                             state.percent_applied = false;
@@ -1266,7 +1277,7 @@ async fn main() {
 
             if let Some(p) = click_pos {
                 let on_close = p.x >= close_x - 10.0 && p.x <= hx + hw
-                    && p.y >= hy && p.y <= hy + 60.0;
+                    && p.y >= hy + hh - footer_h && p.y <= hy + hh;
                 let outside = p.x < hx || p.x > hx + hw || p.y < hy || p.y > hy + hh;
                 if on_close || outside {
                     state.history_open = false;
@@ -1274,36 +1285,45 @@ async fn main() {
             }
         }
 
-        // 6. Panel de Cambiar tasa
+        // 6. Panel de Cambiar tasa (texto +75 %)
         if state.rate_open {
             draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
-            let rw = content_w * 0.92;
-            let row_h = 56.0;
-            let rh = (88.0 + RateSource::ALL.len() as f32 * row_h).clamp(180.0, 420.0);
+            let rw = content_w * 0.94;
+            let row_h = 96.0;
+            let header_h = 78.0;
+            let footer_h = 68.0;
+            let rh = (header_h + footer_h + RateSource::ALL.len() as f32 * row_h).clamp(240.0, 560.0);
             let rx = (w - rw) * 0.5;
             let ry = (h - rh) * 0.5;
 
-            draw_rounded_rect(rx, ry, rw, rh, 28.0, display_container);
-            draw_styled_text("Cambiar tasa", rx + 24.0, ry + 42.0, 26.0, text_on_dark, font);
+            let title_size = 46.0;
+            let btn_size = 32.0;
+            let name_size = 37.0;
+            let badge_size = 28.0;
+            let footer_y = ry + rh - 24.0;
 
-            let btn_size = 18.0;
+            draw_rounded_rect(rx, ry, rw, rh, 30.0, display_container);
+            draw_styled_text("Cambiar tasa", rx + 24.0, ry + 54.0, title_size, text_on_dark, font);
+
             let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
             let close_x = rx + rw - close_dim.width - 24.0;
-            draw_styled_text("Cerrar", close_x, ry + 40.0, btn_size, equals_bg, font);
+            draw_styled_text("Cerrar", close_x, footer_y, btn_size, equals_bg, font);
+
+            let badge_dim = measure_text("Activa", font, badge_size as u16, 1.0);
 
             for (i, &src) in RateSource::ALL.iter().enumerate() {
-                let iy = ry + 68.0 + i as f32 * row_h;
+                let iy = ry + header_h + i as f32 * row_h;
                 let selected = src == state.rate_source;
 
                 if selected {
-                    draw_rounded_rect(rx + 16.0, iy, rw - 32.0, row_h - 8.0, 16.0, digit_bg);
+                    draw_rounded_rect(rx + 16.0, iy, rw - 32.0, row_h - 10.0, 20.0, digit_bg);
                 }
 
                 draw_styled_text(
                     src.name(),
                     rx + 28.0,
-                    iy + (row_h - 8.0) * 0.62,
-                    21.0,
+                    iy + (row_h - 10.0) * 0.64,
+                    name_size,
                     if selected { equals_bg } else { text_on_dark },
                     font,
                 );
@@ -1311,9 +1331,9 @@ async fn main() {
                 if selected {
                     draw_styled_text(
                         "Activa",
-                        rx + rw - 86.0,
-                        iy + (row_h - 8.0) * 0.60,
-                        16.0,
+                        rx + rw - badge_dim.width - 28.0,
+                        iy + (row_h - 10.0) * 0.62,
+                        badge_size,
                         text_muted,
                         font,
                     );
@@ -1321,7 +1341,7 @@ async fn main() {
 
                 if let Some(p) = click_pos {
                     if p.x >= rx + 16.0 && p.x <= rx + rw - 16.0
-                        && p.y >= iy && p.y <= iy + row_h - 8.0
+                        && p.y >= iy && p.y <= iy + row_h - 10.0
                     {
                         state.rate_source = src;
                         save_rate_source(src);
@@ -1337,7 +1357,7 @@ async fn main() {
 
             if let Some(p) = click_pos {
                 let on_close = p.x >= close_x - 10.0 && p.x <= rx + rw
-                    && p.y >= ry && p.y <= ry + 60.0;
+                    && p.y >= ry + rh - footer_h && p.y <= ry + rh;
                 let outside = p.x < rx || p.x > rx + rw || p.y < ry || p.y > ry + rh;
                 if on_close || outside {
                     state.rate_open = false;
