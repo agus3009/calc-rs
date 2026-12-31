@@ -82,7 +82,7 @@ impl RateSource {
     fn short_label(self) -> &'static str {
         match self {
             RateSource::Oficial => "BCV",
-            RateSource::Paralelo => "PAR",
+            RateSource::Paralelo => "USDT",
             RateSource::Custom => "PERS",
         }
     }
