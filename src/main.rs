@@ -57,6 +57,40 @@ impl Theme {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum RateSource {
+    Oficial,
+    // Aquí puedes agregar más tasas luego (ej. Paralelo, Euro, etc.)
+}
+
+impl RateSource {
+    const ALL: [RateSource; 1] = [RateSource::Oficial];
+
+    fn name(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "BCV Oficial",
+        }
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "https://ve.dolarapi.com/v1/dolares/oficial",
+        }
+    }
+
+    fn to_key(self) -> &'static str {
+        match self {
+            RateSource::Oficial => "oficial",
+        }
+    }
+
+    fn from_key(s: &str) -> Self {
+        match s.trim() {
+            _ => RateSource::Oficial,
+        }
+    }
+}
+
 struct ButtonDef {
     label: &'static str,
     kind: BtnKind,
@@ -76,11 +110,13 @@ struct CalcState {
     is_usd: bool,
     exchange_rate: f64,
     rate_date: String,
+    rate_source: RateSource,
     switch_anim: f32,
     copied_msg: Option<&'static str>,
     copied_timer: f32,
     menu_open: bool,
     history_open: bool,
+    rate_open: bool,
     history: Vec<(String, String)>,
     theme: Theme,
 }
@@ -98,11 +134,13 @@ impl CalcState {
             is_usd: true,       // true = "$", false = "Bs"
             exchange_rate: 0.0, // Sin conexión / sin caché -> ambos lados muestran 0.00
             rate_date: String::new(),
+            rate_source: RateSource::Oficial,
             switch_anim: 1.0,   // 0.0 = Bs, 1.0 = $
             copied_msg: None,
             copied_timer: 0.0,
             menu_open: false,
             history_open: false,
+            rate_open: false,
             history: Vec::new(),
             theme: Theme::Lavanda,
         }
@@ -406,6 +444,16 @@ fn save_rate(rate: f64, date: &str) {
     write_cache("rate.txt", &format!("{}\n{}", rate, date));
 }
 
+fn load_saved_rate_source() -> RateSource {
+    std::fs::read_to_string(cache_path("rate_source.txt"))
+        .map(|s| RateSource::from_key(&s))
+        .unwrap_or(RateSource::Oficial)
+}
+
+fn save_rate_source(src: RateSource) {
+    write_cache("rate_source.txt", src.to_key());
+}
+
 fn load_saved_theme() -> Theme {
     std::fs::read_to_string(cache_path("theme.txt"))
         .map(|s| Theme::from_key(&s))
@@ -482,13 +530,17 @@ fn format_es(raw: &str) -> String {
     }
 }
 
-fn fetch_rate_async(tx: std::sync::mpsc::Sender<Result<(f64, String), ()>>) {
+fn fetch_rate_async(
+    tx: std::sync::mpsc::Sender<Result<(RateSource, f64, String), ()>>,
+    source: RateSource,
+) {
+    let url = source.url();
     std::thread::spawn(move || {
         let agent = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(8))
             .build();
         let res = agent
-            .get("https://ve.dolarapi.com/v1/dolares/oficial")
+            .get(url)
             .call()
             .ok()
             .and_then(|resp| resp.into_json::<ureq::serde_json::Value>().ok())
@@ -498,7 +550,7 @@ fn fetch_rate_async(tx: std::sync::mpsc::Sender<Result<(f64, String), ()>>) {
                     .as_str()
                     .map(format_iso_date)
                     .unwrap_or_default();
-                Some((rate, date))
+                Some((source, rate, date))
             });
         let _ = tx.send(res.ok_or(()));
     });
@@ -696,6 +748,7 @@ async fn main() {
     let (saved_rate, saved_date) = load_saved_rate();
     state.exchange_rate = saved_rate;
     state.rate_date = saved_date;
+    state.rate_source = load_saved_rate_source();
     state.theme = load_saved_theme();
     state.history = load_saved_history();
 
@@ -704,8 +757,8 @@ async fn main() {
     let mut display_long_fired = false;
 
     // Consulta en segundo plano sin bloquear el render loop
-    let (tx, rx) = std::sync::mpsc::channel::<Result<(f64, String), ()>>();
-    fetch_rate_async(tx.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(RateSource, f64, String), ()>>();
+    fetch_rate_async(tx.clone(), state.rate_source);
 
     loop {
         let (bg_surface, display_container, digit_bg, action_bg, operator_bg, equals_bg, text_on_primary) =
@@ -752,12 +805,14 @@ async fn main() {
         // Actualizar y guardar la tasa y fecha cuando lleguen del hilo de red
         if let Ok(result) = rx.try_recv() {
             match result {
-                Ok((rate, date)) => {
-                    state.exchange_rate = rate;
-                    state.rate_date = date;
-                    save_rate(state.exchange_rate, &state.rate_date);
-                    state.copied_msg = Some("Tasa actualizada");
-                    state.copied_timer = 1.4;
+                Ok((src, rate, date)) => {
+                    if src == state.rate_source {
+                        state.exchange_rate = rate;
+                        state.rate_date = date;
+                        save_rate(state.exchange_rate, &state.rate_date);
+                        state.copied_msg = Some("Tasa actualizada");
+                        state.copied_timer = 1.4;
+                    }
                 }
                 Err(()) => {
                     state.copied_msg = Some("Sin conexión");
@@ -785,6 +840,8 @@ async fn main() {
             }
         }
 
+        let overlay_open = state.menu_open || state.history_open || state.rate_open;
+
         // 1. Recuadro superior con switch Bs / $ centrado y equivalentes a los lados
         let top_safe = (h * 0.04).max(16.0);
         let bar_h = (h * 0.145).clamp(96.0, 180.0);
@@ -802,7 +859,7 @@ async fn main() {
         let bs_txt = format_es(&format!("{:.2}", bs_val));
         let usd_txt = format_es(&format!("{:.2}", usd_val));
 
-        if !state.menu_open && !state.history_open {
+        if !overlay_open {
             if let Some(p) = click_pos {
                 if p.x >= sw_x && p.x <= sw_x + sw_w && p.y >= sw_y && p.y <= sw_y + sw_h {
                     state.is_usd = !state.is_usd;
@@ -916,12 +973,13 @@ async fn main() {
             if dx * dx + dy * dy <= (menu_r + 8.0).powi(2) {
                 state.menu_open = !state.menu_open;
                 state.history_open = false;
+                state.rate_open = false;
                 menu_toggled = true;
             }
         }
 
         // Toque corto en el panel principal = copiar / mantener 0.40 s = pegar
-        if state.menu_open || state.history_open || menu_toggled {
+        if overlay_open || menu_toggled {
             display_press_active = false;
             display_press_time = 0.0;
             display_long_fired = false;
@@ -1021,7 +1079,7 @@ async fn main() {
             let bw = cell_w * b.col_span as f32 + gap * (b.col_span as f32 - 1.0);
             let bh = cell_h;
 
-            if !menu_toggled && !state.menu_open && !state.history_open {
+            if !menu_toggled && !overlay_open {
                 if let Some(p) = click_pos {
                     if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
                         state.on_button(b.label);
@@ -1090,7 +1148,12 @@ async fn main() {
             let menu_y = menu_cy + menu_r + 10.0;
             let menu_w = (content_w * 0.62).clamp(200.0, 260.0);
             let item_h = 50.0;
-            let items = ["Actualizar tasa", "Historial", state.theme.name()];
+            let items = [
+                "Actualizar tasa",
+                "Cambiar tasa",
+                "Historial",
+                state.theme.name(),
+            ];
             let menu_h = item_h * items.len() as f32 + 12.0;
 
             draw_rounded_rect(menu_x, menu_y, menu_w, menu_h, 20.0, Color::new(1.0, 1.0, 1.0, 0.14));
@@ -1118,10 +1181,11 @@ async fn main() {
                             0 => {
                                 state.copied_msg = Some("Actualizando...");
                                 state.copied_timer = 1.5;
-                                fetch_rate_async(tx.clone());
+                                fetch_rate_async(tx.clone(), state.rate_source);
                             }
-                            1 => state.history_open = true,
-                            2 => {
+                            1 => state.rate_open = true,
+                            2 => state.history_open = true,
+                            3 => {
                                 state.theme = state.theme.next();
                                 save_theme(state.theme);
                             }
@@ -1206,6 +1270,77 @@ async fn main() {
                 let outside = p.x < hx || p.x > hx + hw || p.y < hy || p.y > hy + hh;
                 if on_close || outside {
                     state.history_open = false;
+                }
+            }
+        }
+
+        // 6. Panel de Cambiar tasa
+        if state.rate_open {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.55));
+            let rw = content_w * 0.92;
+            let row_h = 56.0;
+            let rh = (88.0 + RateSource::ALL.len() as f32 * row_h).clamp(180.0, 420.0);
+            let rx = (w - rw) * 0.5;
+            let ry = (h - rh) * 0.5;
+
+            draw_rounded_rect(rx, ry, rw, rh, 28.0, display_container);
+            draw_styled_text("Cambiar tasa", rx + 24.0, ry + 42.0, 26.0, text_on_dark, font);
+
+            let btn_size = 18.0;
+            let close_dim = measure_text("Cerrar", font, btn_size as u16, 1.0);
+            let close_x = rx + rw - close_dim.width - 24.0;
+            draw_styled_text("Cerrar", close_x, ry + 40.0, btn_size, equals_bg, font);
+
+            for (i, &src) in RateSource::ALL.iter().enumerate() {
+                let iy = ry + 68.0 + i as f32 * row_h;
+                let selected = src == state.rate_source;
+
+                if selected {
+                    draw_rounded_rect(rx + 16.0, iy, rw - 32.0, row_h - 8.0, 16.0, digit_bg);
+                }
+
+                draw_styled_text(
+                    src.name(),
+                    rx + 28.0,
+                    iy + (row_h - 8.0) * 0.62,
+                    21.0,
+                    if selected { equals_bg } else { text_on_dark },
+                    font,
+                );
+
+                if selected {
+                    draw_styled_text(
+                        "Activa",
+                        rx + rw - 86.0,
+                        iy + (row_h - 8.0) * 0.60,
+                        16.0,
+                        text_muted,
+                        font,
+                    );
+                }
+
+                if let Some(p) = click_pos {
+                    if p.x >= rx + 16.0 && p.x <= rx + rw - 16.0
+                        && p.y >= iy && p.y <= iy + row_h - 8.0
+                    {
+                        state.rate_source = src;
+                        save_rate_source(src);
+                        state.rate_open = false;
+                        state.copied_msg = Some("Actualizando...");
+                        state.copied_timer = 1.5;
+                        fetch_rate_async(tx.clone(), src);
+                        click_pos = None;
+                        break;
+                    }
+                }
+            }
+
+            if let Some(p) = click_pos {
+                let on_close = p.x >= close_x - 10.0 && p.x <= rx + rw
+                    && p.y >= ry && p.y <= ry + 60.0;
+                let outside = p.x < rx || p.x > rx + rw || p.y < ry || p.y > ry + rh;
+                if on_close || outside {
+                    state.rate_open = false;
                 }
             }
         }
