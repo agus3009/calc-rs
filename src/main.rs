@@ -60,13 +60,15 @@ impl Theme {
 #[derive(Clone, Copy, PartialEq)]
 enum RateSource {
     Oficial,
+    Euro,
     Paralelo,
     Custom,
 }
 
 impl RateSource {
-    const ALL: [RateSource; 3] = [
+    const ALL: [RateSource; 4] = [
         RateSource::Oficial,
+        RateSource::Euro,
         RateSource::Paralelo,
         RateSource::Custom,
     ];
@@ -74,6 +76,7 @@ impl RateSource {
     fn name(self) -> &'static str {
         match self {
             RateSource::Oficial => "BCV Oficial",
+            RateSource::Euro => "Euro",
             RateSource::Paralelo => "Paralelo (USDT)",
             RateSource::Custom => "Personalizada",
         }
@@ -82,14 +85,17 @@ impl RateSource {
     fn short_label(self) -> &'static str {
         match self {
             RateSource::Oficial => "BCV",
-            RateSource::Paralelo => "USDT",
+            RateSource::Euro => "EUR",
+            RateSource::Paralelo => "PAR",
             RateSource::Custom => "PERS",
         }
     }
 
     fn url(self) -> Option<&'static str> {
         match self {
-            RateSource::Oficial => Some("https://ve.dolarapi.com/v1/dolares/oficial"),
+            RateSource::Oficial | RateSource::Euro => {
+                Some("https://rates.dolarvzla.com/bcv/current.json")
+            }
             RateSource::Paralelo => Some("https://ve.dolarapi.com/v1/dolares/paralelo"),
             RateSource::Custom => None,
         }
@@ -98,6 +104,7 @@ impl RateSource {
     fn to_key(self) -> &'static str {
         match self {
             RateSource::Oficial => "oficial",
+            RateSource::Euro => "euro",
             RateSource::Paralelo => "paralelo",
             RateSource::Custom => "custom",
         }
@@ -105,6 +112,7 @@ impl RateSource {
 
     fn from_key(s: &str) -> Self {
         match s.trim() {
+            "euro" => RateSource::Euro,
             "paralelo" => RateSource::Paralelo,
             "custom" => RateSource::Custom,
             _ => RateSource::Oficial,
@@ -114,6 +122,7 @@ impl RateSource {
     fn cache_file(self) -> &'static str {
         match self {
             RateSource::Oficial => "rate_oficial.txt",
+            RateSource::Euro => "rate_euro.txt",
             RateSource::Paralelo => "rate_paralelo.txt",
             RateSource::Custom => "rate_custom.txt",
         }
@@ -243,7 +252,7 @@ impl CalcState {
                     short.to_string()
                 }
             }
-            RateSource::Oficial | RateSource::Paralelo => {
+            RateSource::Oficial | RateSource::Euro | RateSource::Paralelo => {
                 if self.rate_date.is_empty() {
                     short.to_string()
                 } else {
@@ -614,13 +623,32 @@ fn fetch_rate_async(
             .call()
             .ok()
             .and_then(|resp| resp.into_json::<ureq::serde_json::Value>().ok())
-            .and_then(|json| {
-                let rate = json["promedio"].as_f64().filter(|&r| r > 0.0)?;
-                let date = json["fechaActualizacion"]
-                    .as_str()
-                    .map(format_iso_date)
-                    .unwrap_or_default();
-                Some((source, rate, date))
+            .and_then(|json| match source {
+                RateSource::Oficial => {
+                    let rate = json["current"]["usd"].as_f64().filter(|&r| r > 0.0)?;
+                    let date = json["current"]["date"]
+                        .as_str()
+                        .map(format_iso_date)
+                        .unwrap_or_default();
+                    Some((source, rate, date))
+                }
+                RateSource::Euro => {
+                    let rate = json["current"]["eur"].as_f64().filter(|&r| r > 0.0)?;
+                    let date = json["current"]["date"]
+                        .as_str()
+                        .map(format_iso_date)
+                        .unwrap_or_default();
+                    Some((source, rate, date))
+                }
+                RateSource::Paralelo => {
+                    let rate = json["promedio"].as_f64().filter(|&r| r > 0.0)?;
+                    let date = json["fechaActualizacion"]
+                        .as_str()
+                        .map(format_iso_date)
+                        .unwrap_or_default();
+                    Some((source, rate, date))
+                }
+                RateSource::Custom => None,
             });
         let _ = tx.send(res.ok_or(()));
     });
@@ -946,7 +974,7 @@ async fn main() {
             }
         }
 
-        // Etiqueta superior: ej. "BCV 30/12/26", "PAR 30/12/26", "PERS 45,50"
+        // Etiqueta superior: ej. "BCV 04/01/27", "EUR 04/01/27", "PAR 04/01/27", "PERS 45,50"
         let header_label = state.rate_header_text();
         let base_date_font = (bar_h * 0.145).clamp(12.0, 20.0);
         let base_date_dim = measure_text(&header_label, font, base_date_font as u16, 1.0);
@@ -1378,7 +1406,7 @@ async fn main() {
             let row_h = 96.0;
             let header_h = 78.0;
             let footer_h = 68.0;
-            let rh = (header_h + footer_h + RateSource::ALL.len() as f32 * row_h).clamp(240.0, 560.0);
+            let rh = (header_h + footer_h + RateSource::ALL.len() as f32 * row_h).clamp(240.0, 620.0);
             let rx = (w - rw) * 0.5;
             let ry = (h - rh) * 0.5;
 
